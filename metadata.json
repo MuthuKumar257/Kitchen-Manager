@@ -1,0 +1,6 @@
+{
+  "name": "Kitchen Manager",
+  "description": "A full-stack restaurant and kitchen menu manager to track, edit, toggle availability, and organize dishes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
