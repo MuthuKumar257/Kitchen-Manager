@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /menu_items/{itemId} {
+      allow read: if true;
+      allow write: if true;
+    }
+    match /orders/{orderId} {
+      allow read: if true;
+      allow write: if true;
+    }
+    match /order_items/{orderItemId} {
+      allow read: if true;
+      allow write: if true;
+    }
+    match /restaurant_tables/{tableId} {
+      allow read: if true;
+      allow write: if true;
+    }
+    match /order_status_history/{historyId} {
+      allow read: if true;
+      allow write: if true;
+    }
+    match /table_bookings/{bookingId} {
+      allow read: if true;
+      allow write: if true;
+    }
+    match /settlements/{settlementId} {
+      allow read: if true;
+      allow write: if true;
+    }
+  }
+}

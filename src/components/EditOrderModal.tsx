@@ -5,20 +5,9 @@ import {
   Minus, Save, Printer, User, Phone, Utensils, ShoppingBag, Receipt, Sparkles, AlertCircle
 } from "lucide-react";
 import { OrderDetails } from "./OrderDetailsModal";
+import { PlacedOrder, OrderStatus } from "../types";
 
-export type OrderStatus = "Being Prepared" | "Prepared" | "Order Ready" | "Delivered";
-
-export interface PlacedOrder {
-  id: string;
-  timestamp: string;
-  items: { name: string; qty: number; price: number }[];
-  total: number;
-  serviceType: "dine-in" | "take-away";
-  paymentMethod?: "counter" | "scanner";
-  status: OrderStatus;
-  details: OrderDetails;
-  specialNotes?: string;
-}
+export type { PlacedOrder, OrderStatus };
 
 interface EditOrderModalProps {
   isOpen: boolean;
@@ -72,15 +61,13 @@ export default function EditOrderModal({
   onGenerateBill,
   isKitchenView = false
 }: EditOrderModalProps) {
-  if (!isOpen || !order) return null;
-
-  const [status, setStatus] = useState<OrderStatus>(order.status || "Being Prepared");
-  const [items, setItems] = useState<{ name: string; qty: number; price: number }[]>(order.items || []);
-  const [tableNumber, setTableNumber] = useState(order.details.tableNumber || "");
-  const [customerName, setCustomerName] = useState(order.details.customerName || "");
-  const [contactNumber, setContactNumber] = useState(order.details.contactNumber || "");
-  const [pickupTime, setPickupTime] = useState(order.details.pickupTime || "As soon as possible");
-  const [specialNotes, setSpecialNotes] = useState(order.specialNotes || "");
+  const [status, setStatus] = useState<OrderStatus>(order?.status || "Being Prepared");
+  const [items, setItems] = useState<{ name: string; qty: number; price: number }[]>(order?.items || []);
+  const [tableNumber, setTableNumber] = useState(order?.details?.tableNumber || "");
+  const [customerName, setCustomerName] = useState(order?.details?.customerName || "");
+  const [contactNumber, setContactNumber] = useState(order?.details?.contactNumber || "");
+  const [pickupTime, setPickupTime] = useState(order?.details?.pickupTime || "As soon as possible");
+  const [specialNotes, setSpecialNotes] = useState(order?.specialNotes || "");
   const [newItemName, setNewItemName] = useState("");
   const [newItemPrice, setNewItemPrice] = useState("");
   const [newItemQty, setNewItemQty] = useState(1);
@@ -90,13 +77,15 @@ export default function EditOrderModal({
     if (order) {
       setStatus(order.status || "Being Prepared");
       setItems(order.items || []);
-      setTableNumber(order.details.tableNumber || "");
-      setCustomerName(order.details.customerName || "");
-      setContactNumber(order.details.contactNumber || "");
-      setPickupTime(order.details.pickupTime || "As soon as possible");
+      setTableNumber(order.details?.tableNumber || "");
+      setCustomerName(order.details?.customerName || "");
+      setContactNumber(order.details?.contactNumber || "");
+      setPickupTime(order.details?.pickupTime || "As soon as possible");
       setSpecialNotes(order.specialNotes || "");
     }
   }, [order]);
+
+  if (!isOpen || !order) return null;
 
   const calculateTotal = (itemList: { name: string; qty: number; price: number }[]) => {
     return itemList.reduce((acc, it) => acc + it.price * it.qty, 0);
@@ -134,7 +123,7 @@ export default function EditOrderModal({
     const newTotal = calculateTotal(items);
     const updatedOrder: PlacedOrder = {
       ...order,
-      status,
+      status: isKitchenView ? status : order.status,
       items,
       total: newTotal,
       specialNotes: specialNotes.trim(),
@@ -202,32 +191,69 @@ export default function EditOrderModal({
 
               {/* Status Progression Bar */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                  Order Status Progression
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {STATUS_STEPS.map((step) => {
-                    const IconComp = step.icon;
-                    const isSelected = status === step.status;
-                    return (
-                      <button
-                        key={step.status}
-                        type="button"
-                        onClick={() => setStatus(step.status)}
-                        className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center gap-1 ${
-                          isSelected
-                            ? `${step.bgClass} ${step.borderClass} ${step.colorClass} ring-2 ring-current font-extrabold shadow-xs`
-                            : "bg-slate-50/60 border-slate-200 text-slate-600 hover:bg-slate-100"
-                        }`}
-                        id={`status-step-btn-${step.status.replace(/\s+/g, '-').toLowerCase()}`}
-                      >
-                        <IconComp className="h-4 w-4" />
-                        <span className="text-[11px] font-bold tracking-tight">{step.label}</span>
-                      </button>
-                    );
-                  })}
+                <div className="flex items-center justify-between mb-2.5">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                    Kitchen Preparation Status
+                  </label>
+                  {!isKitchenView && (
+                    <span className="text-[10px] font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">
+                      Managed by Kitchen Staff
+                    </span>
+                  )}
                 </div>
+
+                {isKitchenView ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {STATUS_STEPS.map((step) => {
+                      const IconComp = step.icon;
+                      const isSelected = status === step.status;
+                      return (
+                        <button
+                          key={step.status}
+                          type="button"
+                          onClick={() => setStatus(step.status)}
+                          className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center gap-1 ${
+                            isSelected
+                              ? `${step.bgClass} ${step.borderClass} ${step.colorClass} ring-2 ring-current font-extrabold shadow-xs`
+                              : "bg-slate-50/60 border-slate-200 text-slate-600 hover:bg-slate-100"
+                          }`}
+                          id={`status-step-btn-${step.status.replace(/\s+/g, '-').toLowerCase()}`}
+                        >
+                          <IconComp className="h-4 w-4" />
+                          <span className="text-[11px] font-bold tracking-tight">{step.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      {(() => {
+                        const currentStep = STATUS_STEPS.find(s => s.status === order.status) || STATUS_STEPS[0];
+                        const IconComp = currentStep.icon;
+                        return (
+                          <>
+                            <div className={`p-2 rounded-xl ${currentStep.bgClass} ${currentStep.colorClass} border ${currentStep.borderClass}`}>
+                              <IconComp className="h-5 w-5" />
+                            </div>
+                            <div>
+                              <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                Current Status: <span className={currentStep.colorClass}>{currentStep.label}</span>
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                {order.status === "Being Prepared" && "Chefs are actively preparing your dishes in the kitchen."}
+                                {order.status === "Prepared" && "Dishes have been cooked and are currently being plated."}
+                                {order.status === "Order Ready" && "Your order is hot and ready for table serving or pickup."}
+                                {order.status === "Delivered" && "Order has been served and bill settled."}
+                              </p>
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Order Info & Customer Details Fields */}
@@ -268,17 +294,24 @@ export default function EditOrderModal({
                   {order.serviceType === "dine-in" ? (
                     <div>
                       <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
-                        Table Number
+                        Table Number (Dropdown)
                       </label>
                       <div className="relative">
-                        <Utensils className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                        <input
-                          type="text"
+                        <Utensils className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+                        <select
                           value={tableNumber}
                           onChange={(e) => setTableNumber(e.target.value)}
-                          placeholder="Table #"
-                          className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
-                        />
+                          className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 appearance-none cursor-pointer"
+                        >
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((t) => (
+                            <option key={t} value={t.toString()}>
+                              Table #{t}
+                            </option>
+                          ))}
+                          {tableNumber && !Array.from({ length: 20 }, (_, i) => (i + 1).toString()).includes(tableNumber) && (
+                            <option value={tableNumber}>Table #{tableNumber} (Custom)</option>
+                          )}
+                        </select>
                       </div>
                     </div>
                   ) : (

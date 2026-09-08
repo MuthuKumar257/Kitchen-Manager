@@ -1,6 +1,7 @@
 import { useState, useEffect, FormEvent } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { X, Utensils, ShoppingBag, User, Phone, Clock, QrCode, Banknote, ShieldCheck, CheckCircle2, AlertCircle } from "lucide-react";
+import { X, Utensils, ShoppingBag, User, Phone, Clock, QrCode, Banknote, ShieldCheck, CheckCircle2, AlertCircle, ChevronDown, Receipt } from "lucide-react";
+import { PlacedOrder } from "../types";
 
 interface OrderDetailsModalProps {
   isOpen: boolean;
@@ -9,6 +10,8 @@ interface OrderDetailsModalProps {
   totalAmount: number;
   defaultCustomerName?: string;
   defaultContactNumber?: string;
+  defaultTableNumber?: string;
+  activeExistingBill?: PlacedOrder | null;
 }
 
 export interface OrderDetails {
@@ -20,6 +23,30 @@ export interface OrderDetails {
   paymentMethod: "counter" | "scanner";
 }
 
+export const RESTAURANT_TABLES = [
+  { id: "1", label: "Table 1 (Main Hall - 2 Seater)" },
+  { id: "2", label: "Table 2 (Window Booth - 4 Seater)" },
+  { id: "3", label: "Table 3 (Main Hall - 4 Seater)" },
+  { id: "4", label: "Table 4 (Window Booth - 4 Seater)" },
+  { id: "5", label: "Table 5 (Garden Patio - 6 Seater)" },
+  { id: "6", label: "Table 6 (Garden Patio - 6 Seater)" },
+  { id: "7", label: "Table 7 (Family Lounge - 8 Seater)" },
+  { id: "8", label: "Table 8 (Family Lounge - 8 Seater)" },
+  { id: "9", label: "Table 9 (Executive - 4 Seater)" },
+  { id: "10", label: "Table 10 (Executive - 4 Seater)" },
+  { id: "11", label: "Table 11 (Open Terrace - 4 Seater)" },
+  { id: "12", label: "Table 12 (Open Terrace - 4 Seater)" },
+  { id: "13", label: "Table 13 (Fine Dine - 2 Seater)" },
+  { id: "14", label: "Table 14 (Fine Dine - 4 Seater)" },
+  { id: "15", label: "Table 15 (Fine Dine - 6 Seater)" },
+  { id: "16", label: "Table 16 (Premium Booth - 4 Seater)" },
+  { id: "17", label: "Table 17 (VIP Cabin - 8 Seater)" },
+  { id: "18", label: "Table 18 (VIP Cabin - 8 Seater)" },
+  { id: "19", label: "Table 19 (Presidential - 10 Seater)" },
+  { id: "20", label: "Table 20 (Banquet Table - 12 Seater)" },
+  { id: "custom", label: "Other / Custom Table Number..." }
+];
+
 export default function OrderDetailsModal({
   isOpen,
   onClose,
@@ -27,21 +54,52 @@ export default function OrderDetailsModal({
   totalAmount,
   defaultCustomerName = "",
   defaultContactNumber = "",
+  defaultTableNumber = "1",
+  activeExistingBill
 }: OrderDetailsModalProps) {
   const [serviceType, setServiceType] = useState<"dine-in" | "take-away">("dine-in");
-  const [tableNumber, setTableNumber] = useState("");
+  const [selectedTableOption, setSelectedTableOption] = useState<string>(defaultTableNumber || "1");
+  const [customTableNumber, setCustomTableNumber] = useState("");
   const [customerName, setCustomerName] = useState(defaultCustomerName);
   const [contactNumber, setContactNumber] = useState(defaultContactNumber);
   const [pickupTime, setPickupTime] = useState("As soon as possible (15-20 mins)");
   const [paymentMethod, setPaymentMethod] = useState<"counter" | "scanner">("counter");
-  const [isQrPaid, setIsQrPaid] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
-      if (defaultCustomerName) setCustomerName(defaultCustomerName);
-      if (defaultContactNumber) setContactNumber(defaultContactNumber);
+      if (activeExistingBill) {
+        setServiceType(activeExistingBill.serviceType || "dine-in");
+        if (activeExistingBill.details?.customerName) setCustomerName(activeExistingBill.details.customerName);
+        if (activeExistingBill.details?.contactNumber) setContactNumber(activeExistingBill.details.contactNumber);
+        const tbl = activeExistingBill.details?.tableNumber || activeExistingBill.tableNumber;
+        if (tbl) {
+          const isStandard = RESTAURANT_TABLES.some(t => t.id === tbl);
+          if (isStandard) {
+            setSelectedTableOption(tbl);
+            setCustomTableNumber("");
+          } else {
+            setSelectedTableOption("custom");
+            setCustomTableNumber(tbl);
+          }
+        }
+      } else {
+        if (defaultCustomerName) setCustomerName(defaultCustomerName);
+        if (defaultContactNumber) setContactNumber(defaultContactNumber);
+        if (defaultTableNumber) {
+          const isStandard = RESTAURANT_TABLES.some(t => t.id === defaultTableNumber);
+          if (isStandard) {
+            setSelectedTableOption(defaultTableNumber);
+            setCustomTableNumber("");
+          } else {
+            setSelectedTableOption("custom");
+            setCustomTableNumber(defaultTableNumber);
+          }
+        } else {
+          setSelectedTableOption("1");
+        }
+      }
     }
-  }, [isOpen, defaultCustomerName, defaultContactNumber]);
+  }, [isOpen, defaultCustomerName, defaultContactNumber, defaultTableNumber, activeExistingBill]);
 
   // Enforce online payment for takeaway
   const handleServiceTypeChange = (type: "dine-in" | "take-away") => {
@@ -53,16 +111,18 @@ export default function OrderDetailsModal({
     }
   };
 
+  const effectiveTableNumber = selectedTableOption === "custom" ? customTableNumber.trim() : selectedTableOption;
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (serviceType === "dine-in") {
-      if (!tableNumber.trim()) {
-        alert("Please enter a table number.");
+      if (!effectiveTableNumber) {
+        alert("Please select or enter a table number.");
         return;
       }
       onConfirm({
         serviceType,
-        tableNumber: tableNumber.trim(),
+        tableNumber: effectiveTableNumber,
         customerName: customerName.trim() || undefined,
         contactNumber: contactNumber.trim() || undefined,
         paymentMethod,
@@ -115,12 +175,12 @@ export default function OrderDetailsModal({
                   Checkout Details
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Specify your service preference and payment method
+                  Select your table and dining preferences
                 </p>
               </div>
               <button
                 onClick={onClose}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors cursor-pointer"
                 id="close-order-modal-btn"
               >
                 <X className="h-4.5 w-4.5" />
@@ -130,6 +190,24 @@ export default function OrderDetailsModal({
             {/* Form Body */}
             <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
               
+              {/* Active Bill Consolidation Notice */}
+              {activeExistingBill && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                      <Receipt className="h-3.5 w-3.5 text-emerald-600" />
+                      Adding to Same Active Bill
+                    </span>
+                    <span className="text-[10px] font-mono font-extrabold bg-emerald-200/80 text-emerald-900 px-2 py-0.5 rounded-md">
+                      Bill #{activeExistingBill.order_number || activeExistingBill.id}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800">
+                    These items will be merged as <strong>Round {(activeExistingBill.rounds?.length || 1) + 1}</strong> into your running dining bill. You will receive one consolidated invoice.
+                  </p>
+                </div>
+              )}
+
               {/* Service Type Switcher Buttons */}
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
@@ -156,7 +234,7 @@ export default function OrderDetailsModal({
                       <p className={`font-bold text-xs ${
                         serviceType === "dine-in" ? "text-emerald-900" : "text-slate-700"
                       }`}>Dine In</p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Eat at our tables</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">Select table from dropdown</p>
                     </div>
                   </button>
 
@@ -194,25 +272,116 @@ export default function OrderDetailsModal({
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -6 }}
-                    className="space-y-3"
+                    className="space-y-3.5"
                   >
+                    {/* Table Dropdown Menu */}
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                        Table Number *
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                          #
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                          Select Table (Dropdown Menu) *
+                        </label>
+                        <span className="text-[10px] text-emerald-600 font-semibold">
+                          Selected: Table #{effectiveTableNumber || "1"}
                         </span>
-                        <input
-                          type="text"
-                          required
-                          value={tableNumber}
-                          onChange={(e) => setTableNumber(e.target.value)}
-                          placeholder="e.g. 5, 12, VIP-1"
-                          className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-emerald-500/25 bg-slate-50/50 text-slate-900 font-semibold"
-                          id="table-number-input"
-                        />
+                      </div>
+                      
+                      <div className="relative">
+                        <Utensils className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-600 pointer-events-none" />
+                        <select
+                          value={selectedTableOption}
+                          onChange={(e) => setSelectedTableOption(e.target.value)}
+                          className="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/25 bg-slate-50/50 appearance-none cursor-pointer"
+                          id="table-selection-dropdown"
+                        >
+                          <optgroup label="Standard Dining Hall & Window Booths">
+                            {RESTAURANT_TABLES.slice(0, 4).map((tbl) => (
+                              <option key={tbl.id} value={tbl.id}>
+                                {tbl.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Garden Patio & Family Lounge">
+                            {RESTAURANT_TABLES.slice(4, 8).map((tbl) => (
+                              <option key={tbl.id} value={tbl.id}>
+                                {tbl.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Executive & Open Terrace">
+                            {RESTAURANT_TABLES.slice(8, 12).map((tbl) => (
+                              <option key={tbl.id} value={tbl.id}>
+                                {tbl.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Fine Dining, VIP Cabins & Suites">
+                            {RESTAURANT_TABLES.slice(12, 20).map((tbl) => (
+                              <option key={tbl.id} value={tbl.id}>
+                                {tbl.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Other">
+                            <option value="custom">Other / Custom Table Number...</option>
+                          </optgroup>
+                        </select>
+                        <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+                      </div>
+
+                      {/* Custom Table Input if "custom" option is chosen */}
+                      {selectedTableOption === "custom" && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          className="mt-2"
+                        >
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                            Enter Custom Table Identifier *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={customTableNumber}
+                            onChange={(e) => setCustomTableNumber(e.target.value)}
+                            placeholder="e.g. VIP-2, Cabin-4, Rooftop-7"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-emerald-500/25 bg-white text-slate-900 font-semibold"
+                            id="custom-table-number-input"
+                          />
+                        </motion.div>
+                      )}
+                    </div>
+
+                    {/* Customer Info (Optional for Dine In) */}
+                    <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-100">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                          Guest Name
+                        </label>
+                        <div className="relative">
+                          <User className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                          <input
+                            type="text"
+                            value={customerName}
+                            onChange={(e) => setCustomerName(e.target.value)}
+                            placeholder="e.g. Rahul"
+                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 bg-slate-50/50"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                          Mobile Number
+                        </label>
+                        <div className="relative">
+                          <Phone className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                          <input
+                            type="tel"
+                            value={contactNumber}
+                            onChange={(e) => setContactNumber(e.target.value)}
+                            placeholder="10-digit mobile"
+                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 bg-slate-50/50"
+                          />
+                        </div>
                       </div>
                     </div>
                   </motion.div>

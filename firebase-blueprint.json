@@ -1,0 +1,242 @@
+{
+  "entities": {
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "A food or beverage dish available in the restaurant catalog",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier of the menu item"
+        },
+        "name": {
+          "type": "string",
+          "description": "Dish title"
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed description of the dish"
+        },
+        "price": {
+          "type": "number",
+          "description": "Unit price in currency units"
+        },
+        "category": {
+          "type": "string",
+          "description": "Category: Mains, Sides, Desserts, Drinks"
+        },
+        "stockQuantity": {
+          "type": "number",
+          "description": "Remaining quantity in stock"
+        },
+        "isAvailable": {
+          "type": "boolean",
+          "description": "Whether the dish can currently be ordered"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "URL to the dish cover image"
+        }
+      },
+      "required": [
+        "name",
+        "price",
+        "category",
+        "stockQuantity",
+        "isAvailable"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "A customer or table order placed in the restaurant",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique order identifier"
+        },
+        "items": {
+          "type": "string",
+          "description": "Serialized list of ordered items with quantities and prices"
+        },
+        "totalPrice": {
+          "type": "number",
+          "description": "Total order price amount"
+        },
+        "status": {
+          "type": "string",
+          "description": "Order status (Pending, Being Prepared, Ready for Pickup, Delivered, Cancelled)"
+        },
+        "serviceType": {
+          "type": "string",
+          "description": "Service mode: dine-in, takeaway, delivery"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when order was placed"
+        },
+        "tableNumber": {
+          "type": "string",
+          "description": "Assigned table number if dine-in"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Name of customer"
+        },
+        "contactNumber": {
+          "type": "string",
+          "description": "Customer phone number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment type: counter, scanner, card, cash"
+        },
+        "isPaid": {
+          "type": "boolean",
+          "description": "Payment settlement status"
+        }
+      },
+      "required": [
+        "totalPrice",
+        "status",
+        "createdAt"
+      ]
+    },
+    "TableBooking": {
+      "title": "TableBooking",
+      "description": "Reservation details for a dining table",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique booking identifier"
+        },
+        "tableNumber": {
+          "type": "string",
+          "description": "Reserved table number"
+        },
+        "guestName": {
+          "type": "string",
+          "description": "Name of the reserving guest"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Contact number"
+        },
+        "guests": {
+          "type": "number",
+          "description": "Number of guests"
+        },
+        "date": {
+          "type": "string",
+          "description": "Date of reservation"
+        },
+        "time": {
+          "type": "string",
+          "description": "Time slot"
+        },
+        "status": {
+          "type": "string",
+          "description": "Booking status: confirmed, seated, completed, cancelled"
+        }
+      },
+      "required": [
+        "tableNumber",
+        "guestName",
+        "phone",
+        "guests",
+        "date",
+        "time"
+      ]
+    },
+    "SettlementRecord": {
+      "title": "SettlementRecord",
+      "description": "Cashier billing and payment settlement details",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "description": "Order ID associated with payment"
+        },
+        "settledAt": {
+          "type": "string",
+          "description": "Timestamp of settlement"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "cash, card, upi"
+        },
+        "grossTotal": {
+          "type": "number",
+          "description": "Gross subtotal before discounts and taxes"
+        },
+        "discountAmount": {
+          "type": "number",
+          "description": "Discount applied"
+        },
+        "cgst": {
+          "type": "number",
+          "description": "Central GST"
+        },
+        "sgst": {
+          "type": "number",
+          "description": "State GST"
+        },
+        "netPayable": {
+          "type": "number",
+          "description": "Final collected amount"
+        },
+        "cashierName": {
+          "type": "string",
+          "description": "Cashier staff name"
+        }
+      },
+      "required": [
+        "orderId",
+        "settledAt",
+        "paymentMethod",
+        "netPayable"
+      ]
+    }
+  },
+  "firestore": {
+    "/menu_items/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/MenuItem"
+      },
+      "description": "Restaurant menu dish items catalog"
+    },
+    "/orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/Order"
+      },
+      "description": "Live and historic restaurant food orders across modules"
+    },
+    "/table_bookings/{bookingId}": {
+      "schema": {
+        "$ref": "#/entities/TableBooking"
+      },
+      "description": "Table dining reservations"
+    },
+    "/settlements/{settlementId}": {
+      "schema": {
+        "$ref": "#/entities/SettlementRecord"
+      },
+      "description": "Cashier POS settlements and shift payment logs"
+    },
+    "/restaurant_tables/{tableId}": {
+      "schema": {
+        "title": "RestaurantTable",
+        "type": "object"
+      },
+      "description": "Restaurant dining tables and occupancy status"
+    },
+    "/order_status_history/{historyId}": {
+      "schema": {
+        "title": "OrderStatusHistory",
+        "type": "object"
+      },
+      "description": "Order progression status history audit logs"
+    }
+  }
+}

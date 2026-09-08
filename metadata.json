@@ -1,6 +1,6 @@
 {
   "name": "Kitchen Manager",
-  "description": "A full-stack restaurant and kitchen menu manager to track, edit, toggle availability, and organize dishes.",
+  "description": "A comprehensive restaurant kitchen, POS, and manager cash flow & analytics suite with real-time revenue tracking, payment breakdowns, sales velocity, inventory valuation, and bookkeeping summaries.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
