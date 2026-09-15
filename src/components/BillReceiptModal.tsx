@@ -344,240 +344,242 @@ export default function BillReceiptModal({
                 </div>
 
                 {/* Interactive Payment Option Section after Bill Generation */}
-                <div className="print:hidden border-t border-dashed border-slate-300 pt-3 space-y-3 font-sans">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                      Select Payment Mode
-                    </p>
-                    <span className="text-[10px] text-slate-500 font-medium">
-                      {isCashier ? "Cashier Terminal Mode" : "Customer Portal Mode"}
-                    </span>
-                  </div>
+                {!isPaid && (
+                  <div className="print:hidden border-t border-dashed border-slate-300 pt-3 space-y-3 font-sans">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                        Select Payment Mode
+                      </p>
+                      <span className="text-[10px] text-slate-500 font-medium">
+                        {isCashier ? "Cashier Terminal Mode" : "Customer Portal Mode"}
+                      </span>
+                    </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaymentMode("counter");
-                      }}
-                      className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
-                        paymentMode === "counter"
-                          ? "border-emerald-600 bg-emerald-50 text-emerald-950 font-bold"
-                          : "border-slate-200 text-slate-600"
-                      }`}
-                      id="bill-pay-at-counter-btn"
-                    >
-                      <Banknote className="h-4 w-4 text-emerald-700 shrink-0" />
-                      <div>
-                        <p className="text-xs font-bold">Pay at Counter / Cash</p>
-                        <p className="text-[10px] text-slate-500 font-normal">Cash on Delivery</p>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMode("scanner")}
-                      className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
-                        paymentMode === "scanner"
-                          ? "border-blue-600 bg-blue-50 text-blue-950 font-bold"
-                          : "border-slate-200 text-slate-600"
-                      }`}
-                      id="bill-pay-via-scanner-btn"
-                    >
-                      <QrCode className="h-4 w-4 text-blue-700 shrink-0" />
-                      <div>
-                        <p className="text-xs font-bold">Online Pay / Gateway</p>
-                        <p className="text-[10px] text-slate-500 font-normal">UPI Scanner Gateway</p>
-                      </div>
-                    </button>
-                  </div>
-
-                  {/* 1. CASH / PAY AT COUNTER HANDLING */}
-                  {paymentMode === "counter" && (
-                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-700 flex items-center gap-1.5">
-                          <Banknote className="h-4 w-4 text-emerald-600" />
-                          Cash / Counter Settlement:
-                        </span>
-                        <span className={`px-2.5 py-0.5 rounded-md font-bold text-[10px] border ${
-                          isPaid 
-                            ? "bg-emerald-100 text-emerald-900 border-emerald-300" 
-                            : "bg-amber-100 text-amber-900 border-amber-300"
-                        }`}>
-                          {isPaid ? "✓ Settled by Cashier" : "Pending Cash Collection"}
-                        </span>
-                      </div>
-
-                      {isCashier ? (
-                        /* Cashier authorized settlement button */
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const nextState = !isPaid;
-                              setIsPaid(nextState);
-                              if (onUpdateBillStatus) {
-                                onUpdateBillStatus(order.id, nextState);
-                              }
-                            }}
-                            className={`w-full py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs ${
-                              isPaid
-                                ? "bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
-                                : "bg-emerald-600 hover:bg-emerald-700 text-white"
-                            }`}
-                            id="cashier-settle-cash-btn"
-                          >
-                            <CheckCircle2 className="h-4 w-4" />
-                            {isPaid ? "Reopen Bill (Revert to Unpaid)" : "Verify Cash Collection & Settle Bill"}
-                          </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMode("counter");
+                        }}
+                        className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
+                          paymentMode === "counter"
+                            ? "border-emerald-600 bg-emerald-50 text-emerald-950 font-bold"
+                            : "border-slate-200 text-slate-600"
+                        }`}
+                        id="bill-pay-at-counter-btn"
+                      >
+                        <Banknote className="h-4 w-4 text-emerald-700 shrink-0" />
+                        <div>
+                          <p className="text-xs font-bold">Pay at Counter / Cash</p>
+                          <p className="text-[10px] text-slate-500 font-normal">Cash on Delivery</p>
                         </div>
-                      ) : (
-                        /* Customer informational notice (Customer cannot arbitrarily mark cash paid) */
-                        <div className="p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-lg text-[11px] text-amber-900 flex items-start gap-2">
-                          <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-                          <div>
-                            <p className="font-bold">Cashier Verification Required</p>
-                            <p className="text-[10px] text-amber-800 mt-0.5 leading-relaxed">
-                              Cash on delivery and counter payments can only be settled directly by the cashier upon cash collection at the billing counter.
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMode("scanner")}
+                        className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
+                          paymentMode === "scanner"
+                            ? "border-blue-600 bg-blue-50 text-blue-950 font-bold"
+                            : "border-slate-200 text-slate-600"
+                        }`}
+                        id="bill-pay-via-scanner-btn"
+                      >
+                        <QrCode className="h-4 w-4 text-blue-700 shrink-0" />
+                        <div>
+                          <p className="text-xs font-bold">Online Pay / Gateway</p>
+                          <p className="text-[10px] text-slate-500 font-normal">UPI Scanner Gateway</p>
+                        </div>
+                      </button>
+                    </div>
+
+                    {/* 1. CASH / PAY AT COUNTER HANDLING */}
+                    {paymentMode === "counter" && (
+                      <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                            <Banknote className="h-4 w-4 text-emerald-600" />
+                            Cash / Counter Settlement:
+                          </span>
+                          <span className={`px-2.5 py-0.5 rounded-md font-bold text-[10px] border ${
+                            isPaid 
+                              ? "bg-emerald-100 text-emerald-900 border-emerald-300" 
+                              : "bg-amber-100 text-amber-900 border-amber-300"
+                          }`}>
+                            {isPaid ? "✓ Settled by Cashier" : "Pending Cash Collection"}
+                          </span>
+                        </div>
+
+                        {isCashier ? (
+                          /* Cashier authorized settlement button */
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextState = !isPaid;
+                                setIsPaid(nextState);
+                                if (onUpdateBillStatus) {
+                                  onUpdateBillStatus(order.id, nextState);
+                                }
+                              }}
+                              className={`w-full py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs ${
+                                isPaid
+                                  ? "bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
+                                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                              }`}
+                              id="cashier-settle-cash-btn"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                              {isPaid ? "Reopen Bill (Revert to Unpaid)" : "Verify Cash Collection & Settle Bill"}
+                            </button>
+                          </div>
+                        ) : (
+                          /* Customer informational notice (Customer cannot arbitrarily mark cash paid) */
+                          <div className="p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-lg text-[11px] text-amber-900 flex items-start gap-2">
+                            <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                            <div>
+                              <p className="font-bold">Cashier Verification Required</p>
+                              <p className="text-[10px] text-amber-800 mt-0.5 leading-relaxed">
+                                Cash on delivery and counter payments can only be settled directly by the cashier upon cash collection at the billing counter.
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 2. ONLINE PAYMENT GATEWAY & SCANNER HANDLING */}
+                    {paymentMode === "scanner" && (
+                      <div className="p-4 bg-gradient-to-b from-slate-900 to-slate-950 rounded-2xl text-white space-y-3.5 border border-slate-800 shadow-lg">
+                        
+                        {/* Gateway Header */}
+                        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                          <div className="flex items-center gap-2">
+                            <div className="h-7 w-7 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center">
+                              <QrCode className="h-4 w-4" />
+                            </div>
+                            <div>
+                              <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                                UPI Instant Payment Gateway
+                                <span className="px-1.5 py-0.2 bg-emerald-500/20 text-emerald-400 text-[9px] font-mono rounded">
+                                  LIVE
+                                </span>
+                              </h4>
+                              <p className="text-[10px] text-slate-400">Dr. N.G.P. Institute Dining Kitchen</p>
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-[10px] text-slate-400 block font-sans">Amount Due</span>
+                            <span className="text-sm font-extrabold font-mono text-emerald-400">₹{grandTotal.toFixed(2)}</span>
+                          </div>
+                        </div>
+
+                        {/* Payment Status Banner */}
+                        {isPaid ? (
+                          <div className="p-3 bg-emerald-950/80 border border-emerald-500/40 rounded-xl text-center space-y-1">
+                            <div className="inline-flex items-center justify-center h-8 w-8 rounded-full bg-emerald-500 text-slate-950 mb-1">
+                              <Check className="h-5 w-5 stroke-[3]" />
+                            </div>
+                            <h5 className="text-xs font-extrabold text-emerald-300">Payment Successful & Verified!</h5>
+                            <p className="text-[10px] text-emerald-400 font-mono">
+                              Gateway Ref: {gatewayTxnId || `UPI-${order.id}`} • Settled
                             </p>
                           </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                        ) : (
+                          <>
+                            {/* QR Code and Scanner Frame */}
+                            <div className="flex flex-col sm:flex-row items-center gap-4 bg-slate-850 p-3 rounded-xl border border-slate-750">
+                              <div className="bg-white p-2 rounded-xl shrink-0 shadow-md relative group">
+                                <svg viewBox="0 0 100 100" className="w-24 h-24">
+                                  <rect x="0" y="0" width="100" height="100" fill="#ffffff" />
+                                  <path d="M10 10 h25 v25 h-25 z M15 15 h15 v15 h-15 z M18 18 h9 v9 h-9 z" fill="#0f172a" />
+                                  <path d="M65 10 h25 v25 h-25 z M70 15 h15 v15 h-15 z M73 18 h9 v9 h-9 z" fill="#0f172a" />
+                                  <path d="M10 65 h25 v25 h-25 z M15 70 h15 v15 h-15 z M18 73 h9 v9 h-9 z" fill="#0f172a" />
+                                  <rect x="40" y="10" width="8" height="8" fill="#0f172a" />
+                                  <rect x="50" y="15" width="8" height="8" fill="#0f172a" />
+                                  <rect x="40" y="25" width="12" height="6" fill="#0f172a" />
+                                  <rect x="10" y="40" width="8" height="18" fill="#0f172a" />
+                                  <rect x="25" y="45" width="15" height="8" fill="#0f172a" />
+                                  <rect x="45" y="40" width="10" height="10" fill="#0f172a" />
+                                  <rect x="60" y="40" width="12" height="18" fill="#0f172a" />
+                                  <rect x="78" y="45" width="12" height="8" fill="#0f172a" />
+                                  <rect x="40" y="60" width="18" height="8" fill="#0f172a" />
+                                  <rect x="65" y="65" width="8" height="20" fill="#0f172a" />
+                                  <rect x="78" y="75" width="12" height="12" fill="#0f172a" />
+                                </svg>
+                                <div className="absolute inset-0 border-2 border-emerald-500/40 rounded-xl pointer-events-none animate-pulse" />
+                              </div>
 
-                  {/* 2. ONLINE PAYMENT GATEWAY & SCANNER HANDLING */}
-                  {paymentMode === "scanner" && (
-                    <div className="p-4 bg-gradient-to-b from-slate-900 to-slate-950 rounded-2xl text-white space-y-3.5 border border-slate-800 shadow-lg">
-                      
-                      {/* Gateway Header */}
-                      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="h-7 w-7 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center">
-                            <QrCode className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
-                              UPI Instant Payment Gateway
-                              <span className="px-1.5 py-0.2 bg-emerald-500/20 text-emerald-400 text-[9px] font-mono rounded">
-                                LIVE
-                              </span>
-                            </h4>
-                            <p className="text-[10px] text-slate-400">Dr. N.G.P. Institute Dining Kitchen</p>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-[10px] text-slate-400 block font-sans">Amount Due</span>
-                          <span className="text-sm font-extrabold font-mono text-emerald-400">₹{grandTotal.toFixed(2)}</span>
-                        </div>
-                      </div>
-
-                      {/* Payment Status Banner */}
-                      {isPaid ? (
-                        <div className="p-3 bg-emerald-950/80 border border-emerald-500/40 rounded-xl text-center space-y-1">
-                          <div className="inline-flex items-center justify-center h-8 w-8 rounded-full bg-emerald-500 text-slate-950 mb-1">
-                            <Check className="h-5 w-5 stroke-[3]" />
-                          </div>
-                          <h5 className="text-xs font-extrabold text-emerald-300">Payment Successful & Verified!</h5>
-                          <p className="text-[10px] text-emerald-400 font-mono">
-                            Gateway Ref: {gatewayTxnId || `UPI-${order.id}`} • Settled
-                          </p>
-                        </div>
-                      ) : (
-                        <>
-                          {/* QR Code and Scanner Frame */}
-                          <div className="flex flex-col sm:flex-row items-center gap-4 bg-slate-850 p-3 rounded-xl border border-slate-750">
-                            <div className="bg-white p-2 rounded-xl shrink-0 shadow-md relative group">
-                              <svg viewBox="0 0 100 100" className="w-24 h-24">
-                                <rect x="0" y="0" width="100" height="100" fill="#ffffff" />
-                                <path d="M10 10 h25 v25 h-25 z M15 15 h15 v15 h-15 z M18 18 h9 v9 h-9 z" fill="#0f172a" />
-                                <path d="M65 10 h25 v25 h-25 z M70 15 h15 v15 h-15 z M73 18 h9 v9 h-9 z" fill="#0f172a" />
-                                <path d="M10 65 h25 v25 h-25 z M15 70 h15 v15 h-15 z M18 73 h9 v9 h-9 z" fill="#0f172a" />
-                                <rect x="40" y="10" width="8" height="8" fill="#0f172a" />
-                                <rect x="50" y="15" width="8" height="8" fill="#0f172a" />
-                                <rect x="40" y="25" width="12" height="6" fill="#0f172a" />
-                                <rect x="10" y="40" width="8" height="18" fill="#0f172a" />
-                                <rect x="25" y="45" width="15" height="8" fill="#0f172a" />
-                                <rect x="45" y="40" width="10" height="10" fill="#0f172a" />
-                                <rect x="60" y="40" width="12" height="18" fill="#0f172a" />
-                                <rect x="78" y="45" width="12" height="8" fill="#0f172a" />
-                                <rect x="40" y="60" width="18" height="8" fill="#0f172a" />
-                                <rect x="65" y="65" width="8" height="20" fill="#0f172a" />
-                                <rect x="78" y="75" width="12" height="12" fill="#0f172a" />
-                              </svg>
-                              <div className="absolute inset-0 border-2 border-emerald-500/40 rounded-xl pointer-events-none animate-pulse" />
-                            </div>
-
-                            <div className="flex-1 text-center sm:text-left space-y-1.5">
-                              <p className="text-[11px] font-bold text-slate-200">
-                                Scan with any UPI / Banking App
-                              </p>
-                              <p className="text-[10px] text-slate-400">
-                                VPA: <span className="font-mono text-emerald-400 font-bold">ngpit.dining@okicici</span>
-                              </p>
-                              <div className="flex items-center justify-center sm:justify-start gap-1 text-[9px] text-slate-400">
-                                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                                <span>256-Bit Encrypted Gateway</span>
+                              <div className="flex-1 text-center sm:text-left space-y-1.5">
+                                <p className="text-[11px] font-bold text-slate-200">
+                                  Scan with any UPI / Banking App
+                                </p>
+                                <p className="text-[10px] text-slate-400">
+                                  VPA: <span className="font-mono text-emerald-400 font-bold">ngpit.dining@okicici</span>
+                                </p>
+                                <div className="flex items-center justify-center sm:justify-start gap-1 text-[9px] text-slate-400">
+                                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                                  <span>256-Bit Encrypted Gateway</span>
+                                </div>
                               </div>
                             </div>
-                          </div>
 
-                          {/* UPI App Selection */}
-                          <div className="space-y-1.5">
-                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                              Choose App to Complete Payment
-                            </p>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {upiApps.map((app) => (
-                                <button
-                                  key={app.id}
-                                  type="button"
-                                  onClick={() => setSelectedUpiApp(app.id)}
-                                  className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold transition-all flex items-center justify-between cursor-pointer border ${
-                                    selectedUpiApp === app.id
-                                      ? "bg-slate-800 border-emerald-400 text-white"
-                                      : "bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-200"
-                                  }`}
-                                >
-                                  <span>{app.name}</span>
-                                  {selectedUpiApp === app.id && (
-                                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                                  )}
-                                </button>
-                              ))}
+                            {/* UPI App Selection */}
+                            <div className="space-y-1.5">
+                              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                                Choose App to Complete Payment
+                              </p>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {upiApps.map((app) => (
+                                  <button
+                                    key={app.id}
+                                    type="button"
+                                    onClick={() => setSelectedUpiApp(app.id)}
+                                    className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold transition-all flex items-center justify-between cursor-pointer border ${
+                                      selectedUpiApp === app.id
+                                        ? "bg-slate-800 border-emerald-400 text-white"
+                                        : "bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-200"
+                                    }`}
+                                  >
+                                    <span>{app.name}</span>
+                                    {selectedUpiApp === app.id && (
+                                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
-                          </div>
 
-                          {/* Gateway Trigger Button */}
-                          <button
-                            type="button"
-                            disabled={isProcessingGateway}
-                            onClick={handleProcessOnlineGatewayPayment}
-                            className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md ${
-                              isProcessingGateway
-                                ? "bg-slate-800 text-slate-400 cursor-not-allowed"
-                                : "bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold"
-                            }`}
-                            id="trigger-gateway-pay-btn"
-                          >
-                            {isProcessingGateway ? (
-                              <>
-                                <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-                                <span>{gatewayStep || "Verifying Transaction..."}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Sparkles className="h-4 w-4" />
-                                <span>Pay ₹{grandTotal.toFixed(2)} via {selectedUpiApp.toUpperCase()} Gateway</span>
-                              </>
-                            )}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
+                            {/* Gateway Trigger Button */}
+                            <button
+                              type="button"
+                              disabled={isProcessingGateway}
+                              onClick={handleProcessOnlineGatewayPayment}
+                              className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md ${
+                                isProcessingGateway
+                                  ? "bg-slate-800 text-slate-400 cursor-not-allowed"
+                                  : "bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold"
+                              }`}
+                              id="trigger-gateway-pay-btn"
+                            >
+                              {isProcessingGateway ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                                  <span>{gatewayStep || "Verifying Transaction..."}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles className="h-4 w-4" />
+                                  <span>Pay ₹{grandTotal.toFixed(2)} via {selectedUpiApp.toUpperCase()} Gateway</span>
+                                </>
+                              )}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Payment Footer Note */}
                 <div className="text-center pt-3 border-t border-dashed border-slate-300 font-sans">

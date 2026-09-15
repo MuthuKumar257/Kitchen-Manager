@@ -1,6 +1,6 @@
 {
-  "name": "Kitchen Manager",
-  "description": "A comprehensive restaurant kitchen, POS, and manager cash flow & analytics suite with real-time revenue tracking, payment breakdowns, sales velocity, inventory valuation, and bookkeeping summaries.",
+  "name": "TableOs",
+  "description": "TableOs - An artisanal dining and restaurant operating system featuring Google authentication, customer sign up & sign in, interactive digital menu, live order tracking, table reservations, GST billing, and kitchen order ticketing.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

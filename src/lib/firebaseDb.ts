@@ -31,7 +31,10 @@ export {
   deleteShiftDrawerFromSupabase,
   clearAllDatabaseDataFromSupabase,
   clearAllDatabaseDataFromSupabase as clearAllDatabaseDataFromFirestore,
+  clearAllOrdersFromDatabase,
+  clearAllOrdersFromDatabase as clearAllOrdersFromFirestore,
   deleteAllMenuItemsFromSupabase,
   normalizeOrderData,
+  deduplicateOrders,
   INITIAL_TABLES_SEED
 } from "./supabaseDb";

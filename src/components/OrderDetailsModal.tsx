@@ -1,6 +1,6 @@
 import { useState, useEffect, FormEvent } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { X, Utensils, ShoppingBag, User, Phone, Clock, QrCode, Banknote, ShieldCheck, CheckCircle2, AlertCircle, ChevronDown, Receipt } from "lucide-react";
+import { X, Utensils, ShoppingBag, User, Phone, Clock, QrCode, Banknote, ShieldCheck, CheckCircle2, AlertCircle, ChevronDown, Receipt, Loader2 } from "lucide-react";
 import { PlacedOrder } from "../types";
 
 interface OrderDetailsModalProps {
@@ -12,6 +12,8 @@ interface OrderDetailsModalProps {
   defaultContactNumber?: string;
   defaultTableNumber?: string;
   activeExistingBill?: PlacedOrder | null;
+  isSubmitting?: boolean;
+  isPrepaidOnly?: boolean;
 }
 
 export interface OrderDetails {
@@ -21,6 +23,7 @@ export interface OrderDetails {
   contactNumber?: string;
   pickupTime?: string;
   paymentMethod: "counter" | "scanner";
+  isPrepaid?: boolean;
 }
 
 export const RESTAURANT_TABLES = [
@@ -55,18 +58,27 @@ export default function OrderDetailsModal({
   defaultCustomerName = "",
   defaultContactNumber = "",
   defaultTableNumber = "1",
-  activeExistingBill
+  activeExistingBill,
+  isSubmitting = false,
+  isPrepaidOnly = false
 }: OrderDetailsModalProps) {
   const [serviceType, setServiceType] = useState<"dine-in" | "take-away">("dine-in");
   const [selectedTableOption, setSelectedTableOption] = useState<string>(defaultTableNumber || "1");
   const [customTableNumber, setCustomTableNumber] = useState("");
   const [customerName, setCustomerName] = useState(defaultCustomerName);
   const [contactNumber, setContactNumber] = useState(defaultContactNumber);
-  const [pickupTime, setPickupTime] = useState("As soon as possible (15-20 mins)");
-  const [paymentMethod, setPaymentMethod] = useState<"counter" | "scanner">("counter");
+  const [pickupTime, setPickupTime] = useState("ASAP");
+  const [paymentMethod, setPaymentMethod] = useState<"counter" | "scanner">(isPrepaidOnly ? "scanner" : "scanner");
+  const [isLocalSubmitting, setIsLocalSubmitting] = useState(false);
+  const [validationError, setValidationError] = useState("");
 
   useEffect(() => {
     if (isOpen) {
+      setIsLocalSubmitting(false);
+      setValidationError("");
+      if (isPrepaidOnly) {
+        setPaymentMethod("scanner");
+      }
       if (activeExistingBill) {
         setServiceType(activeExistingBill.serviceType || "dine-in");
         if (activeExistingBill.details?.customerName) setCustomerName(activeExistingBill.details.customerName);
@@ -99,15 +111,16 @@ export default function OrderDetailsModal({
         }
       }
     }
-  }, [isOpen, defaultCustomerName, defaultContactNumber, defaultTableNumber, activeExistingBill]);
+  }, [isOpen, defaultCustomerName, defaultContactNumber, defaultTableNumber, activeExistingBill, isPrepaidOnly]);
 
-  // Enforce online payment for takeaway
+  // Enforce payment method when service type changes
   const handleServiceTypeChange = (type: "dine-in" | "take-away") => {
     setServiceType(type);
+    setValidationError("");
     if (type === "take-away") {
       setPaymentMethod("scanner");
     } else {
-      setPaymentMethod("counter");
+      setPaymentMethod(isPrepaidOnly ? "scanner" : "counter");
     }
   };
 
@@ -115,33 +128,49 @@ export default function OrderDetailsModal({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setValidationError("");
+    if (isLocalSubmitting || isSubmitting) return;
+
+    // Strict requirement: Phone number is compulsory for all orders
+    const cleanPhone = contactNumber.trim().replace(/\D/g, "");
+    if (!contactNumber.trim()) {
+      setValidationError("Phone number is necessary to place your order (required for KOT & digital bill).");
+      return;
+    }
+    if (cleanPhone.length < 10) {
+      setValidationError("Please provide a valid 10-digit mobile phone number for the order.");
+      return;
+    }
+
+    const isOrderPrepaid = isPrepaidOnly || paymentMethod === "scanner" || serviceType === "take-away";
+
     if (serviceType === "dine-in") {
       if (!effectiveTableNumber) {
-        alert("Please select or enter a table number.");
+        setValidationError("Please select or enter a table number.");
         return;
       }
+      setIsLocalSubmitting(true);
       onConfirm({
         serviceType,
         tableNumber: effectiveTableNumber,
         customerName: customerName.trim() || undefined,
-        contactNumber: contactNumber.trim() || undefined,
+        contactNumber: contactNumber.trim(),
         paymentMethod,
+        isPrepaid: isOrderPrepaid
       });
     } else {
       if (!customerName.trim()) {
-        alert("Please enter your name.");
+        setValidationError("Please enter your name for take-away pickup.");
         return;
       }
-      if (!contactNumber.trim()) {
-        alert("Please enter your contact number.");
-        return;
-      }
+      setIsLocalSubmitting(true);
       onConfirm({
         serviceType,
         customerName: customerName.trim(),
         contactNumber: contactNumber.trim(),
         pickupTime,
         paymentMethod: "scanner", // Take away requires online payment
+        isPrepaid: true
       });
     }
   };
@@ -190,6 +219,14 @@ export default function OrderDetailsModal({
             {/* Form Body */}
             <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
               
+              {/* Validation Error Banner */}
+              {validationError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                  <span className="font-semibold">{validationError}</span>
+                </div>
+              )}
+
               {/* Active Bill Consolidation Notice */}
               {activeExistingBill && (
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1">
@@ -351,10 +388,10 @@ export default function OrderDetailsModal({
                       )}
                     </div>
 
-                    {/* Customer Info (Optional for Dine In) */}
+                    {/* Customer Info (Phone is compulsory for all orders) */}
                     <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-100">
                       <div>
-                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                        <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
                           Guest Name
                         </label>
                         <div className="relative">
@@ -364,25 +401,131 @@ export default function OrderDetailsModal({
                             value={customerName}
                             onChange={(e) => setCustomerName(e.target.value)}
                             placeholder="e.g. Rahul"
-                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 bg-slate-50/50"
+                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-emerald-500/25"
+                            id="dine-in-guest-name-input"
                           />
                         </div>
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
-                          Mobile Number
-                        </label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-[10px] font-bold text-slate-700 uppercase">
+                            Mobile Phone *
+                          </label>
+                          <span className="text-[9px] font-bold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-100">
+                            Compulsory *
+                          </span>
+                        </div>
                         <div className="relative">
                           <Phone className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                           <input
                             type="tel"
+                            required
                             value={contactNumber}
-                            onChange={(e) => setContactNumber(e.target.value)}
+                            onChange={(e) => {
+                              setContactNumber(e.target.value);
+                              setValidationError("");
+                            }}
                             placeholder="10-digit mobile"
-                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 bg-slate-50/50"
+                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-emerald-500/25"
+                            id="dine-in-phone-input"
                           />
                         </div>
                       </div>
+                    </div>
+
+                    {/* Dine-In Payment Policy & Options */}
+                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                          {isPrepaidOnly ? (
+                            <>
+                              <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+                              <span className="text-amber-700">Prepaid Payment Required</span>
+                            </>
+                          ) : (
+                            <>
+                              <Banknote className="w-3.5 h-3.5 text-slate-500" />
+                              <span>Payment Preference</span>
+                            </>
+                          )}
+                        </label>
+                        {isPrepaidOnly && (
+                          <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded-full border border-amber-200">
+                            Prepaid Policy Active
+                          </span>
+                        )}
+                      </div>
+
+                      {isPrepaidOnly && (
+                        <div className="bg-amber-50/80 border border-amber-200/80 rounded-xl p-2.5 text-left text-[11px] text-amber-900 leading-snug">
+                          <strong>Manager Notice:</strong> All dine-in table orders must be prepaid before food preparation begins in the kitchen.
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod("scanner")}
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
+                            paymentMethod === "scanner"
+                              ? "border-emerald-600 bg-emerald-50/50 text-emerald-900 shadow-xs ring-1 ring-emerald-500"
+                              : "border-slate-200 hover:border-slate-300 text-slate-600 bg-white"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <QrCode className={`w-4 h-4 ${paymentMethod === "scanner" ? "text-emerald-600" : "text-slate-400"}`} />
+                            {paymentMethod === "scanner" && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
+                          </div>
+                          <span className="text-xs font-bold leading-tight">Instant UPI QR</span>
+                          <span className="text-[10px] text-slate-500 mt-0.5">Pay via GPay, PhonePe, Paytm</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod("counter")}
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
+                            paymentMethod === "counter"
+                              ? "border-emerald-600 bg-emerald-50/50 text-emerald-900 shadow-xs ring-1 ring-emerald-500"
+                              : "border-slate-200 hover:border-slate-300 text-slate-600 bg-white"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <Banknote className={`w-4 h-4 ${paymentMethod === "counter" ? "text-emerald-600" : "text-slate-400"}`} />
+                            {paymentMethod === "counter" && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
+                          </div>
+                          <span className="text-xs font-bold leading-tight">
+                            {isPrepaidOnly ? "Prepay at Counter" : "Pay Later After Meal"}
+                          </span>
+                          <span className="text-[10px] text-slate-500 mt-0.5">
+                            {isPrepaidOnly ? "Pay cash/card at billing counter" : "Settle bill after dining"}
+                          </span>
+                        </button>
+                      </div>
+
+                      {paymentMethod === "scanner" && (
+                        <div className="bg-emerald-50/70 border border-emerald-200/70 rounded-xl p-3 text-center space-y-2">
+                          <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-emerald-900">
+                            <QrCode className="w-4 h-4 text-emerald-600" />
+                            <span>Scan UPI QR Code to Prepay</span>
+                          </div>
+                          <div className="w-24 h-24 mx-auto bg-slate-900 p-2 rounded-xl border border-emerald-200 shadow-xs flex flex-col items-center justify-between text-white text-[8px] font-mono select-none">
+                            <div className="w-full flex justify-between">
+                              <div className="w-3.5 h-3.5 border-2 border-white rounded-xs"></div>
+                              <div className="w-3.5 h-3.5 border-2 border-white rounded-xs"></div>
+                            </div>
+                            <div className="text-center font-bold text-[11px] text-emerald-400 tracking-wider">
+                              ₹{totalAmount.toFixed(2)}
+                            </div>
+                            <div className="w-full flex justify-between items-end">
+                              <div className="w-3.5 h-3.5 border-2 border-white rounded-xs"></div>
+                              <div className="text-[7px] text-slate-400">UPI / QR</div>
+                            </div>
+                          </div>
+                          <p className="text-[10px] text-emerald-800 font-medium">
+                            Scan with Google Pay, PhonePe, Paytm or BHIM
+                          </p>
+                        </div>
+                      )}
                     </div>
                   </motion.div>
                 ) : (
@@ -414,17 +557,25 @@ export default function OrderDetailsModal({
 
                     {/* Contact Number */}
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                        Contact Number *
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                          Mobile Phone Number *
+                        </label>
+                        <span className="text-[9px] font-bold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-100">
+                          Compulsory *
+                        </span>
+                      </div>
                       <div className="relative">
                         <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                         <input
                           type="tel"
                           required
                           value={contactNumber}
-                          onChange={(e) => setContactNumber(e.target.value)}
-                          placeholder="Enter 10-digit mobile"
+                          onChange={(e) => {
+                            setContactNumber(e.target.value);
+                            setValidationError("");
+                          }}
+                          placeholder="Enter 10-digit mobile (compulsory)"
                           className="w-full pl-8.5 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-emerald-500/25 bg-slate-50/50 text-slate-900 font-semibold"
                           id="contact-number-input"
                         />
@@ -444,7 +595,8 @@ export default function OrderDetailsModal({
                           className="w-full pl-8.5 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-emerald-500/25 bg-slate-50/50 text-slate-900 font-semibold appearance-none cursor-pointer"
                           id="pickup-time-select"
                         >
-                          <option value="As soon as possible (15-20 mins)">As soon as possible (15-20 mins)</option>
+                          <option value="ASAP">ASAP (Immediate Prep)</option>
+                          <option value="In 15-20 mins">In 15-20 mins</option>
                           <option value="In 30 minutes">In 30 minutes</option>
                           <option value="In 45 minutes">In 45 minutes</option>
                           <option value="In 1 hour">In 1 hour</option>
@@ -475,11 +627,25 @@ export default function OrderDetailsModal({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
+                  disabled={isLocalSubmitting || isSubmitting}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-450 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
                   id="confirm-place-order-btn"
                 >
-                  <ShieldCheck className="h-4 w-4" />
-                  Confirm & Place Order
+                  {isLocalSubmitting || isSubmitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Placing Order...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="h-4 w-4" />
+                      <span>
+                        {isPrepaidOnly || paymentMethod === "scanner" || serviceType === "take-away"
+                          ? `Pay ₹${totalAmount.toFixed(2)} & Place Order`
+                          : "Confirm & Send to Kitchen"}
+                      </span>
+                    </>
+                  )}
                 </button>
               </div>
 

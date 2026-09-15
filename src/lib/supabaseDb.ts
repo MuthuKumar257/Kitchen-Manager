@@ -214,6 +214,8 @@ export function normalizeOrderData(raw: any, docId?: string): PlacedOrder {
     total: totalVal,
     status: raw?.status || "Being Prepared",
     serviceType,
+    is_prepaid: raw?.is_prepaid !== undefined ? Boolean(raw.is_prepaid) : (raw?.payment_status === "PAID" || payMethod === "scanner"),
+    payment_status: raw?.payment_status || (raw?.is_prepaid ? "PAID" : "PENDING"),
     paymentMethod: payMethod as "counter" | "scanner",
     details: {
       serviceType,
@@ -501,26 +503,105 @@ export async function deleteMenuItemFromSupabase(id: string): Promise<void> {
 // 2. ORDERS
 // ============================================================================
 
-export function subscribeToOrders(onOrdersChange: (orders: PlacedOrder[]) => void): Unsubscribe {
+export function deduplicateOrders(orders: PlacedOrder[]): PlacedOrder[] {
+  if (!Array.isArray(orders) || orders.length === 0) return [];
+  const seenIds = new Set<string>();
+  const seenNumbers = new Set<string>();
+  const result: PlacedOrder[] = [];
+
+  for (const ord of orders) {
+    if (!ord) continue;
+    const id = ord.id ? String(ord.id).trim() : "";
+    const orderNum = ord.order_number ? String(ord.order_number).trim() : "";
+
+    if (id && seenIds.has(id)) continue;
+    if (orderNum && seenNumbers.has(orderNum)) continue;
+
+    if (id) seenIds.add(id);
+    if (orderNum) seenNumbers.add(orderNum);
+    result.push(ord);
+  }
+
+  return result;
+}
+
+export interface SubscribeOrdersOptions {
+  role?: "kitchen" | "cashier" | "manager" | "staff" | "customer";
+  customerId?: string;
+  phone?: string;
+  orderIds?: string[];
+  customerName?: string;
+}
+
+export function subscribeToOrders(
+  onOrdersChange: (orders: PlacedOrder[]) => void,
+  options?: SubscribeOrdersOptions
+): Unsubscribe {
   const supabase = getSupabase();
   let isSubscribed = true;
 
-  // 1. Immediately hydrate from cache so no orders are lost or delayed
+  const role = options?.role || "customer";
+  const isStaff = ["kitchen", "cashier", "manager", "staff"].includes(role);
+
+  // Helper to filter orders for customer mode
+  const filterForCustomer = (orders: PlacedOrder[]): PlacedOrder[] => {
+    if (isStaff) return orders;
+
+    const myIds = new Set(options?.orderIds || []);
+    const cleanPhone = (options?.phone || "").replace(/\D/g, "");
+    const custId = options?.customerId || "";
+    const cName = (options?.customerName || "").trim().toLowerCase();
+
+    return orders.filter(o => {
+      if (myIds.has(o.id) || (o.order_number && myIds.has(o.order_number))) return true;
+      if (custId && (o.details?.customer_id === custId || (o as any).customer_id === custId)) return true;
+      if (cleanPhone && cleanPhone.length >= 7) {
+        const oPhone = (o.details?.contactNumber || (o as any).contactNumber || "").replace(/\D/g, "");
+        if (oPhone && (oPhone === cleanPhone || oPhone.endsWith(cleanPhone) || cleanPhone.endsWith(oPhone))) return true;
+      }
+      if (cName && cName !== "guest" && cName !== "walk-in guest") {
+        const oName = (o.details?.customerName || (o as any).customerName || "").trim().toLowerCase();
+        if (oName && oName === cName) return true;
+      }
+      return false;
+    });
+  };
+
+  // 1. Hydrate from cache (only staff hydrates full cache, customer filters)
   const cached = getLocalCache<PlacedOrder[]>(POS_CACHE_ORDERS, []);
   if (cached.length > 0) {
-    onOrdersChange(cached);
+    const initialOrders = isStaff ? cached : filterForCustomer(cached);
+    if (initialOrders.length > 0) {
+      onOrdersChange(deduplicateOrders(initialOrders));
+    }
   }
 
   const fetchOrders = async () => {
+    const url = isStaff ? `/api/orders?role=${role}` : "/api/orders";
+    const headers: Record<string, string> = {
+      "x-staff-role": isStaff ? role : "customer"
+    };
+
+    if (!isStaff) {
+      if (options?.customerId) headers["x-customer-id"] = options.customerId;
+      if (options?.phone) headers["x-customer-phone"] = options.phone;
+      if (options?.orderIds && options.orderIds.length > 0) headers["x-order-ids"] = options.orderIds.join(",");
+      if (options?.customerName) headers["x-customer-name"] = options.customerName;
+    }
+
     if (!supabase || missingTablesCache.has("orders")) {
       try {
-        const res = await fetch("/api/orders");
+        const res = await fetch(url, { headers });
         if (res.ok) {
           const data = await res.json();
           if (isSubscribed && Array.isArray(data)) {
             const mapped = data.map(mapDbOrderToApp);
-            setLocalCache(POS_CACHE_ORDERS, mapped);
-            onOrdersChange(mapped);
+            const sanitized = isStaff ? mapped : filterForCustomer(mapped);
+            const deduplicated = deduplicateOrders(sanitized);
+            if (isStaff) {
+              setLocalCache(POS_CACHE_ORDERS, deduplicated);
+            }
+            onOrdersChange(deduplicated);
           }
         }
       } catch (e) {
@@ -530,20 +611,23 @@ export function subscribeToOrders(onOrdersChange: (orders: PlacedOrder[]) => voi
     }
 
     try {
-      const { data, error } = await supabase
-        .from("orders")
-        .select("*")
-        .order("created_at", { ascending: false });
+      let query = supabase.from("orders").select("*").order("created_at", { ascending: false });
+      
+      const { data, error } = await query;
 
       if (error) {
         handleSupabaseTableError("orders", "select", error);
-        const res = await fetch("/api/orders");
+        const res = await fetch(url, { headers });
         if (res.ok) {
           const apiData = await res.json();
           if (isSubscribed && Array.isArray(apiData)) {
             const mapped = apiData.map(mapDbOrderToApp);
-            setLocalCache(POS_CACHE_ORDERS, mapped);
-            onOrdersChange(mapped);
+            const sanitized = isStaff ? mapped : filterForCustomer(mapped);
+            const deduplicated = deduplicateOrders(sanitized);
+            if (isStaff) {
+              setLocalCache(POS_CACHE_ORDERS, deduplicated);
+            }
+            onOrdersChange(deduplicated);
           }
         }
         return;
@@ -551,8 +635,12 @@ export function subscribeToOrders(onOrdersChange: (orders: PlacedOrder[]) => voi
 
       if (isSubscribed && data) {
         const mapped = data.map(mapDbOrderToApp);
-        setLocalCache(POS_CACHE_ORDERS, mapped);
-        onOrdersChange(mapped);
+        const sanitized = isStaff ? mapped : filterForCustomer(mapped);
+        const deduplicated = deduplicateOrders(sanitized);
+        if (isStaff) {
+          setLocalCache(POS_CACHE_ORDERS, deduplicated);
+        }
+        onOrdersChange(deduplicated);
       }
     } catch (err) {
       handleSupabaseTableError("orders", "select", err);
@@ -564,15 +652,15 @@ export function subscribeToOrders(onOrdersChange: (orders: PlacedOrder[]) => voi
   let channel: any = null;
   if (supabase && !missingTablesCache.has("orders")) {
     channel = supabase
-      .channel("orders_realtime")
+      .channel(`orders_realtime_${role}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
         fetchOrders();
       })
       .subscribe();
   }
 
-  // Periodic poll ensures live synchronization even when Supabase tables are pending
-  const interval = setInterval(fetchOrders, 4000);
+  // Periodic poll ensures live synchronization
+  const interval = setInterval(fetchOrders, isStaff ? 3500 : 5000);
   return () => {
     isSubscribed = false;
     clearInterval(interval);
@@ -583,10 +671,10 @@ export function subscribeToOrders(onOrdersChange: (orders: PlacedOrder[]) => voi
 }
 
 export async function saveOrderToSupabase(order: PlacedOrder): Promise<void> {
-  // Update local cache immediately
+  // Update local cache immediately with deduplication
   const existing = getLocalCache<PlacedOrder[]>(POS_CACHE_ORDERS, []);
-  const idx = existing.findIndex(o => o.id === order.id);
-  const updatedOrders = idx !== -1 ? existing.map(o => o.id === order.id ? order : o) : [order, ...existing];
+  const filtered = existing.filter(o => o.id !== order.id && (!order.order_number || o.order_number !== order.order_number));
+  const updatedOrders = deduplicateOrders([order, ...filtered]);
   setLocalCache(POS_CACHE_ORDERS, updatedOrders);
 
   const supabase = getSupabase();
@@ -1405,3 +1493,45 @@ export async function deleteAllMenuItemsFromSupabase(): Promise<void> {
     // Ignore
   }
 }
+
+export async function clearAllOrdersFromDatabase(): Promise<void> {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      localStorage.removeItem(POS_CACHE_ORDERS);
+      localStorage.removeItem("pos_cache_orders_v2");
+      localStorage.removeItem("my_customer_order_ids");
+      localStorage.removeItem(POS_CACHE_SETTLEMENTS);
+    }
+  } catch {}
+
+  const supabase = getSupabase();
+  if (supabase) {
+    try {
+      const ops = [];
+      if (!missingTablesCache.has("orders")) ops.push(supabase.from("orders").delete().neq("id", "0"));
+      if (!missingTablesCache.has("order_items")) ops.push(supabase.from("order_items").delete().neq("id", "0"));
+      if (!missingTablesCache.has("settlements")) ops.push(supabase.from("settlements").delete().neq("order_id", "0"));
+      if (ops.length > 0) await Promise.allSettled(ops);
+
+      if (!missingTablesCache.has("restaurant_tables")) {
+        await supabase
+          .from("restaurant_tables")
+          .update({
+            status: "AVAILABLE",
+            current_order_id: null,
+            updated_at: new Date().toISOString()
+          })
+          .neq("id", "0");
+      }
+    } catch (e) {
+      // Ignore
+    }
+  }
+
+  try {
+    await fetch("/api/orders/reset", { method: "POST" });
+  } catch (e) {
+    // Ignore
+  }
+}
+

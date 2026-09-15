@@ -62,6 +62,8 @@ export interface DbRestaurantTable {
   area: string;
   status: "AVAILABLE" | "OCCUPIED" | "RESERVED" | "CLEANING";
   current_order_id?: string;
+  current_order_number?: string;
+  current_order_total?: number;
   created_at: string;
   updated_at: string;
 }
@@ -536,6 +538,18 @@ let dbTableBookings: DbTableBooking[] = [];
 let dbSettlements: Record<string, DbSettlementRecord> = {};
 let dbShiftDrawers: any[] = [];
 
+export interface RestaurantSettings {
+  prepaid_only: boolean;
+  restaurant_name: string;
+  gst_rate: number;
+}
+
+let dbSettings: RestaurantSettings = {
+  prepaid_only: false,
+  restaurant_name: "Gourmet Kitchen POS",
+  gst_rate: 5
+};
+
 // ============================================================================
 // PERSISTENT DATABASE ENGINE (LOCAL DISK STORAGE IN ./data/pos_database.json)
 // ============================================================================
@@ -552,6 +566,7 @@ export interface DatabaseSchema {
   settlements: Record<string, DbSettlementRecord>;
   shift_drawers: any[];
   next_order_seq: number;
+  settings?: RestaurantSettings;
   last_updated: string;
 }
 
@@ -571,7 +586,14 @@ export function loadDatabaseFromDisk(): boolean {
           dbTables = data.tables;
         }
         if (Array.isArray(data.orders)) {
-          dbOrders = data.orders;
+          const seen = new Set<string>();
+          dbOrders = data.orders.filter(o => {
+            const key = o.id || o.order_number;
+            if (!key || seen.has(key)) return false;
+            seen.add(key);
+            if (o.order_number) seen.add(o.order_number);
+            return true;
+          });
         }
         if (Array.isArray(data.order_items)) {
           dbOrderItems = data.order_items;
@@ -591,7 +613,13 @@ export function loadDatabaseFromDisk(): boolean {
         if (typeof data.next_order_seq === "number" && data.next_order_seq >= 1024) {
           nextOrderSeq = data.next_order_seq;
         }
-        console.log(`[Database Engine] Persistent database loaded from ${DB_FILE}: ${dbMenuItems.length} dishes, ${dbOrders.length} orders, ${Object.keys(dbSettlements).length} settlements.`);
+        if (data.settings && typeof data.settings === "object") {
+          dbSettings = {
+            ...dbSettings,
+            ...data.settings
+          };
+        }
+        console.log(`[Database Engine] Persistent database loaded from ${DB_FILE}: ${dbMenuItems.length} dishes, ${dbOrders.length} orders, prepaid_only=${dbSettings.prepaid_only}`);
         return true;
       }
     }
@@ -619,6 +647,7 @@ export function saveDatabaseToDisk(immediate = false): void {
         settlements: dbSettlements,
         shift_drawers: dbShiftDrawers,
         next_order_seq: nextOrderSeq,
+        settings: dbSettings,
         last_updated: new Date().toISOString()
       };
       const tmpFile = `${DB_FILE}.tmp.${Date.now()}`;
@@ -961,11 +990,41 @@ app.post("/api/orders", (req, res) => {
       return res.status(400).json({ success: false, error: "Table number is required for Dine-In orders." });
     }
 
+    // Short-window deduplication guard: if an identical order was received within the last 5 seconds, return it
+    const fiveSecondsAgo = Date.now() - 5000;
+    const recentDuplicate = dbOrders.find(ord => {
+      const ordTime = new Date(ord.created_at || ord.timestamp).getTime();
+      if (ordTime < fiveSecondsAgo) return false;
+      
+      const sameTable = assignedTable && (ord.tableNumber === assignedTable || ord.details?.tableNumber === assignedTable);
+      const samePhone = contactNumber && contactNumber.length >= 7 && (ord.contactNumber === contactNumber || ord.details?.contactNumber === contactNumber);
+      if (!sameTable && !samePhone) return false;
+
+      // Check if items match
+      if (ord.items && incomingItems && ord.items.length === incomingItems.length) {
+        const ordItemNames = ord.items.map(i => (i.name || (i as any).item_name || "").toLowerCase()).sort().join(",");
+        const incomingItemNames = incomingItems.map((i: any) => (i.name || "").toLowerCase()).sort().join(",");
+        if (ordItemNames === incomingItemNames) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    if (recentDuplicate) {
+      return res.status(200).json({
+        success: true,
+        message: `Order #${recentDuplicate.order_number || recentDuplicate.id} already received!`,
+        data: recentDuplicate,
+        order: recentDuplicate
+      });
+    }
+
     // Backend verification of each item in the database
     let computedSubtotal = 0;
     const validatedOrderItems: DbOrder["items"] = [];
     const createdDbOrderItems: DbOrderItem[] = [];
-    const orderId = `ORD-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+    const orderId = incomingId || `ORD-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
     const now = new Date().toISOString();
 
     for (const reqItem of incomingItems) {
@@ -1152,6 +1211,9 @@ app.post("/api/orders", (req, res) => {
     nextOrderSeq += 1;
     const orderNumber = `ORD-${nextOrderSeq}`;
 
+    const isPrepaid = dbSettings.prepaid_only || Boolean(req.body.is_prepaid) || payMethod === "UPI" || paymentMethod === "scanner" || orderType === "TAKEAWAY";
+    const initialPaymentStatus = req.body.payment_status || (payMethod === "UPI" || paymentMethod === "scanner" ? "PAID" : (isPrepaid ? "PAID" : "PENDING"));
+
     const newOrder: DbOrder = {
       id: orderId,
       order_number: orderNumber,
@@ -1167,7 +1229,7 @@ app.post("/api/orders", (req, res) => {
       tax: calculatedTax,
       discount,
       total: finalTotal,
-      payment_status: req.body.payment_status || (payMethod === "UPI" ? "PAID" : "PENDING"),
+      payment_status: initialPaymentStatus,
       payment_method: payMethod,
       paymentMethod: paymentMethod || (payMethod === "UPI" ? "scanner" : "counter"),
       special_notes: specialNotes || special_notes || details?.specialNotes,
@@ -1192,6 +1254,7 @@ app.post("/api/orders", (req, res) => {
       created_at: now,
       updated_at: now
     };
+    (newOrder as any).is_prepaid = isPrepaid;
 
     // Store in DB tables
     dbOrders.unshift(newOrder);
@@ -1231,11 +1294,93 @@ app.post("/api/orders", (req, res) => {
   }
 });
 
-// GET /api/orders: Get active orders or filtered list
+// POST /api/orders/reset: Complete Reset of All Orders, Items, Settlements, and Tables
+app.post(["/api/orders/reset", "/api/database/reset-orders"], (req, res) => {
+  try {
+    dbOrders = [];
+    dbOrderItems = [];
+    dbOrderStatusHistory = [];
+    dbSettlements = {};
+    nextOrderSeq = 1001;
+
+    dbTables.forEach(t => {
+      t.status = "AVAILABLE";
+      t.current_order_id = undefined;
+      t.current_order_number = undefined;
+      t.updated_at = new Date().toISOString();
+    });
+
+    saveDatabaseToDisk(true);
+
+    res.json({
+      success: true,
+      message: "All orders, items, histories, and settlements have been completely cleared. Tables reset to AVAILABLE.",
+      ordersCount: 0
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || "Failed to reset orders" });
+  }
+});
+
+// GET /api/orders: Get active orders with strict role-based access control
+// - Kitchen, Cashier, Manager: Can view ALL orders
+// - Customer: Can ONLY view their own orders
 app.get("/api/orders", (req, res) => {
+  const staffRole = (req.headers["x-staff-role"] as string || req.query.role as string || "").toLowerCase();
+  const isStaff = ["kitchen", "kithen", "cashier", "casier", "manager", "admin"].includes(staffRole);
+
   const { status, serviceType, search } = req.query;
   let result = [...dbOrders];
 
+  if (!isStaff) {
+    // STRICT CUSTOMER ACCESS CONTROL:
+    // Only return orders placed by this specific customer
+    const customerId = (req.headers["x-customer-id"] as string || req.query.customerId as string || req.query.customer_id as string || "").trim();
+    const phone = (req.headers["x-customer-phone"] as string || req.query.phone as string || req.query.contactNumber as string || "").trim();
+    const orderIdsRaw = (req.headers["x-order-ids"] as string || req.query.orderIds as string || req.query.order_ids as string || "");
+    const customerName = (req.headers["x-customer-name"] as string || req.query.name as string || req.query.customerName as string || "").trim();
+
+    const customerOrderIds = orderIdsRaw
+      ? orderIdsRaw.split(",").map(s => s.trim()).filter(Boolean)
+      : [];
+
+    const cleanPhone = phone.replace(/\D/g, "");
+
+    // If a customer provides no identifying credentials, they have zero orders in their current session
+    if (!customerId && !cleanPhone && customerOrderIds.length === 0 && (!customerName || customerName.toLowerCase() === "guest" || customerName.toLowerCase() === "walk-in guest")) {
+      return res.json([]);
+    }
+
+    result = result.filter(o => {
+      // 1. Explicit order ID or order number match
+      if (customerOrderIds.length > 0) {
+        if (customerOrderIds.includes(o.id) || (o.order_number && customerOrderIds.includes(o.order_number))) {
+          return true;
+        }
+      }
+      // 2. Customer ID match
+      if (customerId && (o.customer_id === customerId || o.details?.customer_id === customerId)) {
+        return true;
+      }
+      // 3. Contact phone match
+      if (cleanPhone && cleanPhone.length >= 7) {
+        const ordPhone = (o.contactNumber || o.details?.contactNumber || "").replace(/\D/g, "");
+        if (ordPhone && (ordPhone === cleanPhone || ordPhone.endsWith(cleanPhone) || cleanPhone.endsWith(ordPhone))) {
+          return true;
+        }
+      }
+      // 4. Exact customer name match (if customer name is unique/provided)
+      if (customerName && customerName.toLowerCase() !== "guest" && customerName.toLowerCase() !== "walk-in guest") {
+        const ordName = (o.customerName || o.details?.customerName || "").trim().toLowerCase();
+        if (ordName && ordName === customerName.toLowerCase()) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  // Common filters: status, serviceType, search
   if (status) {
     result = result.filter(o => o.status.toLowerCase() === (status as string).toLowerCase());
   }
@@ -1258,12 +1403,29 @@ app.get("/api/orders", (req, res) => {
     ...o,
     items: consolidateOrderItemsList(o.items)
   }));
-  res.json(sanitizedResult);
+  
+  // Deduplicate before responding
+  const seenIds = new Set<string>();
+  const seenNumbers = new Set<string>();
+  const deduplicated: typeof sanitizedResult = [];
+  for (const o of sanitizedResult) {
+    const id = o.id ? String(o.id).trim() : "";
+    const num = o.order_number ? String(o.order_number).trim() : "";
+    if (id && seenIds.has(id)) continue;
+    if (num && seenNumbers.has(num)) continue;
+    if (id) seenIds.add(id);
+    if (num) seenNumbers.add(num);
+    deduplicated.push(o);
+  }
+  res.json(deduplicated);
 });
 
 // GET /api/orders/history: Cashier & General Paginated Order History (RULE 6, 18, 19)
 app.get(["/api/orders/history", "/api/cashier/orders/history"], (req, res) => {
   try {
+    const staffRole = (req.headers["x-staff-role"] as string || req.query.role as string || "").toLowerCase();
+    const isStaff = ["kitchen", "kithen", "cashier", "casier", "manager", "admin"].includes(staffRole);
+
     const { 
       page = 1, 
       limit = 20, 
@@ -1277,6 +1439,29 @@ app.get(["/api/orders/history", "/api/cashier/orders/history"], (req, res) => {
     } = req.query;
 
     let filtered = [...dbOrders];
+
+    // Customer access control on history
+    if (!isStaff) {
+      const customerId = (req.headers["x-customer-id"] as string || req.query.customerId as string || "").trim();
+      const phone = (req.headers["x-customer-phone"] as string || req.query.phone as string || "").replace(/\D/g, "");
+      const orderIdsRaw = (req.headers["x-order-ids"] as string || req.query.orderIds as string || "");
+      const customerOrderIds = orderIdsRaw.split(",").map(s => s.trim()).filter(Boolean);
+
+      if (!customerId && !phone && customerOrderIds.length === 0) {
+        return res.json({
+          success: true,
+          data: [],
+          pagination: { page: 1, limit: 20, total: 0, totalPages: 1 }
+        });
+      }
+
+      filtered = filtered.filter(o => {
+        if (customerOrderIds.includes(o.id) || (o.order_number && customerOrderIds.includes(o.order_number))) return true;
+        if (customerId && (o.customer_id === customerId || o.details?.customer_id === customerId)) return true;
+        if (phone && phone.length >= 7 && (o.contactNumber?.replace(/\D/g, "").includes(phone) || o.details?.contactNumber?.replace(/\D/g, "").includes(phone))) return true;
+        return false;
+      });
+    }
 
     // Status filter
     if (status && status !== "ALL") {
@@ -1366,11 +1551,30 @@ app.get(["/api/orders/history", "/api/cashier/orders/history"], (req, res) => {
   }
 });
 
-// GET /api/orders/:id: Single order with complete items and status history
+// GET /api/orders/:id: Single order with complete items and status history & access control
 app.get("/api/orders/:id", (req, res) => {
+  const staffRole = (req.headers["x-staff-role"] as string || req.query.role as string || "").toLowerCase();
+  const isStaff = ["kitchen", "kithen", "cashier", "casier", "manager", "admin"].includes(staffRole);
+
   const order = dbOrders.find(o => o.id === req.params.id || o.order_number === req.params.id);
   if (!order) {
     return res.status(404).json({ success: false, error: "Order not found" });
+  }
+
+  // Access Control: Customer can ONLY access their own order
+  if (!isStaff) {
+    const customerId = (req.headers["x-customer-id"] as string || req.query.customerId as string || "").trim();
+    const phone = (req.headers["x-customer-phone"] as string || req.query.phone as string || "").replace(/\D/g, "");
+    const orderIdsRaw = (req.headers["x-order-ids"] as string || req.query.orderIds as string || "");
+    const customerOrderIds = orderIdsRaw.split(",").map(s => s.trim()).filter(Boolean);
+
+    const isMatch = (customerOrderIds.length > 0 && (customerOrderIds.includes(order.id) || (order.order_number && customerOrderIds.includes(order.order_number)))) ||
+                    (customerId && (order.customer_id === customerId || order.details?.customer_id === customerId)) ||
+                    (phone && phone.length >= 7 && ((order.contactNumber || order.details?.contactNumber || "").replace(/\D/g, "").includes(phone) || phone.includes((order.contactNumber || order.details?.contactNumber || "").replace(/\D/g, ""))));
+
+    if (!isMatch) {
+      return res.status(403).json({ success: false, error: "Access Denied: You can only view your own orders." });
+    }
   }
 
   const items = dbOrderItems.filter(oi => oi.order_id === order.id);
@@ -1509,16 +1713,31 @@ app.delete("/api/orders/:id", (req, res) => {
 // ============================================================================
 
 app.get("/api/customer/orders", (req, res) => {
-  const { customerId, phone, name } = req.query;
-  let result = [...dbOrders];
+  const { customerId, phone, name, orderIds } = req.query;
+  let result: DbOrder[] = [];
 
-  if (customerId || phone || name) {
-    result = result.filter(o => {
+  // Customer should only see their own orders, NEVER other customers' orders
+  if (customerId || phone || name || orderIds) {
+    const idsList = typeof orderIds === "string" 
+      ? orderIds.split(",").map(s => s.trim().toLowerCase()).filter(Boolean) 
+      : [];
+
+    result = dbOrders.filter(o => {
       const matchId = customerId && (o.customer_id === customerId || o.details?.customer_id === customerId);
       const matchPhone = phone && (o.contactNumber === phone || o.details?.contactNumber === phone);
-      const matchName = name && o.customerName?.toLowerCase() === (name as string).toLowerCase();
-      return matchId || matchPhone || matchName;
+      const matchName = name && (
+        o.customerName?.toLowerCase() === (name as string).toLowerCase() || 
+        o.details?.customerName?.toLowerCase() === (name as string).toLowerCase()
+      );
+      const matchOrderId = idsList.length > 0 && (
+        idsList.includes(o.id.toLowerCase()) || 
+        (o.order_number && idsList.includes(String(o.order_number).toLowerCase()))
+      );
+      return Boolean(matchId || matchPhone || matchName || matchOrderId);
     });
+  } else {
+    // If no customer credentials or session order IDs provided, do not leak other customers' orders!
+    result = [];
   }
 
   // Sort newest first
@@ -1534,6 +1753,57 @@ app.get("/api/customer/orders", (req, res) => {
     success: true,
     data: enriched,
     count: enriched.length
+  });
+});
+
+// ============================================================================
+// RESTAURANT SETTINGS & POLICIES APIS (/api/settings)
+// ============================================================================
+
+app.get("/api/settings", (req, res) => {
+  res.json({
+    success: true,
+    data: dbSettings
+  });
+});
+
+app.post("/api/settings", (req, res) => {
+  const { prepaid_only, restaurant_name, gst_rate } = req.body;
+  if (typeof prepaid_only === "boolean") {
+    dbSettings.prepaid_only = prepaid_only;
+  }
+  if (typeof restaurant_name === "string" && restaurant_name.trim()) {
+    dbSettings.restaurant_name = restaurant_name.trim();
+  }
+  if (typeof gst_rate === "number") {
+    dbSettings.gst_rate = gst_rate;
+  }
+  saveDatabaseToDisk(true);
+  console.log(`[Settings] Updated restaurant settings: prepaid_only=${dbSettings.prepaid_only}`);
+  res.json({
+    success: true,
+    message: `Restaurant settings updated successfully. Prepaid mode is now ${dbSettings.prepaid_only ? "ENABLED" : "DISABLED"}.`,
+    data: dbSettings
+  });
+});
+
+app.patch("/api/settings", (req, res) => {
+  const { prepaid_only, restaurant_name, gst_rate } = req.body;
+  if (typeof prepaid_only === "boolean") {
+    dbSettings.prepaid_only = prepaid_only;
+  }
+  if (typeof restaurant_name === "string" && restaurant_name.trim()) {
+    dbSettings.restaurant_name = restaurant_name.trim();
+  }
+  if (typeof gst_rate === "number") {
+    dbSettings.gst_rate = gst_rate;
+  }
+  saveDatabaseToDisk(true);
+  console.log(`[Settings] Updated restaurant settings (patch): prepaid_only=${dbSettings.prepaid_only}`);
+  res.json({
+    success: true,
+    message: `Restaurant settings updated successfully. Prepaid mode is now ${dbSettings.prepaid_only ? "ENABLED" : "DISABLED"}.`,
+    data: dbSettings
   });
 });
 

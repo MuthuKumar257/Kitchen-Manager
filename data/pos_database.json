@@ -333,7 +333,7 @@
       "area": "Main Hall",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-2",
@@ -342,7 +342,7 @@
       "area": "Window Booth",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-3",
@@ -351,7 +351,7 @@
       "area": "Main Hall",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:39:03.351Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-4",
@@ -360,7 +360,7 @@
       "area": "Window Booth",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-5",
@@ -369,7 +369,7 @@
       "area": "Garden Patio",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-6",
@@ -378,7 +378,7 @@
       "area": "Garden Patio",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-7",
@@ -387,7 +387,7 @@
       "area": "Family Lounge",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-8",
@@ -396,7 +396,7 @@
       "area": "Family Lounge",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-9",
@@ -405,7 +405,7 @@
       "area": "Executive Terrace",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-10",
@@ -414,7 +414,7 @@
       "area": "Executive Terrace",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-11",
@@ -423,7 +423,7 @@
       "area": "Open Terrace",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-12",
@@ -432,7 +432,7 @@
       "area": "Open Terrace",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-13",
@@ -441,7 +441,7 @@
       "area": "Fine Dining Suite",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-14",
@@ -450,7 +450,7 @@
       "area": "Fine Dining Suite",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-15",
@@ -459,7 +459,7 @@
       "area": "Fine Dining Suite",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-16",
@@ -468,7 +468,7 @@
       "area": "Fine Dining Suite",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-17",
@@ -477,7 +477,7 @@
       "area": "VIP Cabin",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-18",
@@ -486,7 +486,7 @@
       "area": "VIP Cabin",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-19",
@@ -495,7 +495,7 @@
       "area": "Presidential Suite",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     },
     {
       "id": "table-20",
@@ -504,36 +504,20 @@
       "area": "Banquet Table",
       "status": "AVAILABLE",
       "created_at": "2026-08-09T10:38:53.843Z",
-      "updated_at": "2026-09-08T10:38:53.843Z"
+      "updated_at": "2026-09-11T08:19:14.769Z"
     }
   ],
   "orders": [],
-  "order_items": [
-    {
-      "id": "01af9d61-2f50-453e-812e-8818a5e3b1ac",
-      "order_id": "ORD-943351-525",
-      "menu_item_id": "01af9d61-2f50-453e-812e-8818a5e3b1ac",
-      "item_name": "Paneer Butter Masala",
-      "quantity": 1,
-      "unit_price": 280,
-      "subtotal": 280,
-      "special_instruction": "",
-      "created_at": "2026-09-08T10:39:03.351Z"
-    }
-  ],
-  "order_status_history": [
-    {
-      "id": "fc6911dd-1d18-453b-a884-0e939deb0c41",
-      "order_id": "ORD-943351-525",
-      "status": "PLACED",
-      "changed_by": "Customer (Test Customer)",
-      "changed_at": "2026-09-08T10:39:03.351Z",
-      "notes": "Order created for Table #3"
-    }
-  ],
+  "order_items": [],
+  "order_status_history": [],
   "table_bookings": [],
   "settlements": {},
   "shift_drawers": [],
-  "next_order_seq": 1025,
-  "last_updated": "2026-09-08T10:39:10.510Z"
+  "next_order_seq": 1001,
+  "settings": {
+    "prepaid_only": false,
+    "restaurant_name": "Gourmet Kitchen POS",
+    "gst_rate": 5
+  },
+  "last_updated": "2026-09-11T08:19:14.770Z"
 }

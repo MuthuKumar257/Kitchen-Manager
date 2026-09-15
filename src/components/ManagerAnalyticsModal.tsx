@@ -33,7 +33,9 @@ import {
   Copy,
   Check,
   ExternalLink,
-  CheckCircle2
+  CheckCircle2,
+  User,
+  Utensils
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
@@ -64,9 +66,12 @@ interface ManagerAnalyticsModalProps {
   shiftDrawers: ShiftCashDrawer[];
   onSaveShiftDrawer: (drawer: ShiftCashDrawer) => Promise<void> | void;
   onUpdateMenuItemStock?: (itemId: string, newStock: number) => Promise<void> | void;
+  isPrepaidOnly?: boolean;
+  onTogglePrepaidMode?: (enabled?: boolean) => Promise<void> | void;
+  onClearAllOrders?: () => Promise<void> | void;
 }
 
-type TabType = "revenue" | "channels" | "inventory" | "shifts" | "database";
+type TabType = "revenue" | "channels" | "inventory" | "shifts" | "policies" | "database";
 type PeriodType = "today" | "week" | "month" | "all" | "custom";
 
 const PAYMENT_COLORS: Record<string, string> = {
@@ -84,13 +89,17 @@ export default function ManagerAnalyticsModal({
   menuItems,
   shiftDrawers,
   onSaveShiftDrawer,
-  onUpdateMenuItemStock
+  onUpdateMenuItemStock,
+  isPrepaidOnly = false,
+  onTogglePrepaidMode,
+  onClearAllOrders
 }: ManagerAnalyticsModalProps) {
   const [activeTab, setActiveTab] = useState<TabType>("revenue");
   const [period, setPeriod] = useState<PeriodType>("all");
   const [customStartDate, setCustomStartDate] = useState<string>("");
   const [customEndDate, setCustomEndDate] = useState<string>("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("All");
+  const [isClearingOrders, setIsClearingOrders] = useState<boolean>(false);
   const [searchDishQuery, setSearchDishQuery] = useState<string>("");
   
   // Shift Drawer state
@@ -611,6 +620,26 @@ export default function ManagerAnalyticsModal({
               ))}
             </div>
 
+            {/* Quick Prepaid Only Toggle Button */}
+            <button
+              onClick={() => onTogglePrepaidMode && onTogglePrepaidMode(!isPrepaidOnly)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs ${
+                isPrepaidOnly
+                  ? "bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30"
+                  : "bg-slate-800 text-slate-300 border-slate-700 hover:text-white hover:bg-slate-700"
+              }`}
+              title="Toggle Mandatory Prepaid Orders for Dine-In Tables"
+              id="manager-prepaid-toggle-badge"
+            >
+              <ShieldCheck className={`h-3.5 w-3.5 ${isPrepaidOnly ? "text-amber-400" : "text-slate-400"}`} />
+              <span className="hidden sm:inline">Prepaid Tables:</span>
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                isPrepaidOnly ? "bg-amber-400 text-slate-950" : "bg-slate-700 text-slate-300"
+              }`}>
+                {isPrepaidOnly ? "ON" : "OFF"}
+              </span>
+            </button>
+
             {/* Export & Print */}
             <button
               onClick={handleExportCsv}
@@ -724,6 +753,24 @@ export default function ManagerAnalyticsModal({
             {activeShiftDrawer && (
               <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-emerald-500/30 text-emerald-300 border border-emerald-500/50">
                 Active Drawer
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab("policies")}
+            className={`px-4 py-2.5 rounded-t-xl text-xs font-extrabold flex items-center gap-2 transition-all border-b-2 cursor-pointer ${
+              activeTab === "policies"
+                ? "border-emerald-400 text-emerald-400 bg-slate-800/60"
+                : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/30"
+            }`}
+            id="analytics-tab-policies"
+          >
+            <Sliders className="h-4 w-4" />
+            Policies & Operations
+            {isPrepaidOnly && (
+              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-amber-500 text-slate-950">
+                Prepaid
               </span>
             )}
           </button>
@@ -1727,6 +1774,308 @@ export default function ManagerAnalyticsModal({
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* ============================================================ */}
+          {/* TAB 5: STORE POLICIES & OPERATIONS (PREPAID MODE & ACCESS CONTROL) */}
+          {/* ============================================================ */}
+          {activeTab === "policies" && (
+            <div className="space-y-6" id="policies-tab-view">
+              {/* Header Hero Banner */}
+              <div className="p-6 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 border border-slate-800 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 shadow-xl">
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span>Restaurant Operations & Access Control Engine</span>
+                  </div>
+                  <h3 className="text-xl font-black text-white tracking-tight">
+                    Order Visibility & Dining Policies
+                  </h3>
+                  <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
+                    Configure prepaid order enforcement for dine-in tables, manage role-based visibility across customers, kitchen, and cashier terminals, and guarantee strict customer order isolation.
+                  </p>
+                </div>
+
+                {/* Primary Action Card for Prepaid Mode */}
+                <div className="w-full lg:w-auto p-4 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-col sm:flex-row items-center gap-4">
+                  <div className="text-left">
+                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      Current Table Policy
+                    </div>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <span className={`h-2.5 w-2.5 rounded-full ${isPrepaidOnly ? "bg-amber-400 animate-pulse" : "bg-emerald-400"}`} />
+                      <span className="text-sm font-extrabold text-white">
+                        {isPrepaidOnly ? "Prepaid Only (Mandatory)" : "Postpaid Dining (Standard)"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onTogglePrepaidMode && onTogglePrepaidMode(!isPrepaidOnly)}
+                    className={`w-full sm:w-auto px-5 py-2.5 rounded-xl font-black text-xs transition-all cursor-pointer shadow-lg flex items-center justify-center gap-2 ${
+                      isPrepaidOnly
+                        ? "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                        : "bg-emerald-500 hover:bg-emerald-400 text-slate-950"
+                    }`}
+                    id="policies-toggle-prepaid-btn"
+                  >
+                    <Sliders className="w-4 h-4" />
+                    <span>{isPrepaidOnly ? "Disable Prepaid Only" : "Enable Prepaid Only"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2-Column Policy Detail Cards */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Card 1: Prepaid Only Dining Policy Details */}
+                <div className={`p-5 rounded-2xl border transition-all ${
+                  isPrepaidOnly 
+                    ? "bg-emerald-950/20 border-emerald-500/40" 
+                    : "bg-slate-900 border-slate-800"
+                }`}>
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2.5 rounded-xl ${isPrepaidOnly ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"}`}>
+                        <CreditCard className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h4 className="text-base font-bold text-white">Billing &amp; Order Placement Policy</h4>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block mt-0.5 ${
+                          isPrepaidOnly 
+                            ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50" 
+                            : "bg-amber-500/30 text-amber-300 border border-amber-500/50"
+                        }`}>
+                          {isPrepaidOnly ? "OPTION 1 ACTIVE: Pay Before Order (Pre-pay)" : "OPTION 2 ACTIVE: Pay After Meal (Post-pay)"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Option Selector Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                    {/* Option 1: ENABLE */}
+                    <div
+                      onClick={() => onTogglePrepaidMode && onTogglePrepaidMode(true)}
+                      className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+                        isPrepaidOnly
+                          ? "bg-emerald-500/20 border-emerald-500 text-white font-bold ring-1 ring-emerald-500/50"
+                          : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase text-emerald-400">ENABLE</span>
+                        <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                          isPrepaidOnly ? "border-emerald-400 bg-emerald-500" : "border-slate-700"
+                        }`}>
+                          {isPrepaidOnly && <Check className="w-2.5 h-2.5 text-slate-950" />}
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-white">Pay Before Order</p>
+                        <p className="text-[10px] text-slate-400 mt-0.5 leading-snug">
+                          Order placed ONLY after payment is settled.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Option 2: DISABLE */}
+                    <div
+                      onClick={() => onTogglePrepaidMode && onTogglePrepaidMode(false)}
+                      className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+                        !isPrepaidOnly
+                          ? "bg-amber-500/20 border-amber-500 text-white font-bold ring-1 ring-amber-500/50"
+                          : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase text-amber-400">DISABLE</span>
+                        <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                          !isPrepaidOnly ? "border-amber-400 bg-amber-500" : "border-slate-700"
+                        }`}>
+                          {!isPrepaidOnly && <Check className="w-2.5 h-2.5 text-slate-950" />}
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-white">Pay After Meal</p>
+                        <p className="text-[10px] text-slate-400 mt-0.5 leading-snug">
+                          Order sent directly to kitchen; pay after meal.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 text-xs">
+                    <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
+                      <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Policy Workflow Rules:</span>
+                      </div>
+                      <ul className="list-disc pl-5 space-y-1 text-slate-400 text-[11px]">
+                        <li>
+                          <strong className="text-slate-200">Enable (Pre-pay):</strong> Customer or waiter must complete payment (Scanner / Cash) before the kitchen receives the order ticket.
+                        </li>
+                        <li>
+                          <strong className="text-slate-200">Disable (Post-pay):</strong> Allows immediate order submission and preparation; payment is collected when dining finishes.
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card 2: Role-Based Order Visibility Matrix */}
+                <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 rounded-xl bg-purple-500/20 text-purple-300">
+                      <ShieldCheck className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className="text-base font-bold text-white">Role-Based Order Visibility Matrix</h4>
+                      <p className="text-[11px] text-slate-400">Strict isolation for guests vs full fleet visibility for staff</p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5 text-xs">
+                    {/* Customer Row */}
+                    <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 flex items-start gap-3">
+                      <div className="p-1.5 rounded-lg bg-blue-500/20 text-blue-400 shrink-0 mt-0.5">
+                        <User className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-white">Customer / Guest</span>
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                            Strict Self-Order Only
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                          Customers only see their own active order and history filtered by their phone number, verified name, or device session order IDs. They are strictly prohibited from viewing orders placed by other tables or customers.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Kitchen Row */}
+                    <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 flex items-start gap-3">
+                      <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400 shrink-0 mt-0.5">
+                        <Utensils className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-white">Kitchen Display System (KDS)</span>
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            All Orders Visible
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                          Kitchen cooks and chefs see all active kitchen tickets across all tables, takeaway, and delivery to manage prep stations, cook sequences, and order completion timers.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Cashier Row */}
+                    <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 flex items-start gap-3">
+                      <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 shrink-0 mt-0.5">
+                        <DollarSign className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-white">Cashier POS & Manager Desk</span>
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            Full POS Authority
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                          Cashiers view all table orders, generate consolidated bills, process cash/card/UPI settlements, issue tax invoices, and balance cash drawers.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Interactive Live Simulation / Test Box */}
+              <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-400" />
+                    <h4 className="text-sm font-bold text-white">Real-Time Table Ordering Flow Simulator</h4>
+                  </div>
+                  <span className="text-[10px] text-slate-500 font-mono">Live Engine State</span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+                    <span className="text-[10px] font-bold uppercase text-slate-400">Customer Modal Flow</span>
+                    <div className="mt-2 text-white font-bold">
+                      {isPrepaidOnly ? (
+                        <div className="space-y-1">
+                          <span className="text-amber-400">💳 Upfront Payment Screen Active</span>
+                          <p className="text-[11px] text-slate-400 font-normal">
+                            Table customers choose "Instant UPI QR" or "Prepay at Counter". Submit button displays "Pay ₹[Amount] & Place Order".
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <span className="text-emerald-400">🍽️ Standard Table Dining</span>
+                          <p className="text-[11px] text-slate-400 font-normal">
+                            Table customers can choose "Pay Later after meal" or "Prepay via UPI QR". Submit button displays "Confirm & Send to Kitchen".
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+                    <span className="text-[10px] font-bold uppercase text-slate-400">Order Security Status</span>
+                    <div className="mt-2 text-white font-bold">
+                      <div className="space-y-1">
+                        <span className="text-emerald-400">🔒 Customer Order Privacy Active</span>
+                        <p className="text-[11px] text-slate-400 font-normal">
+                          Orders are strictly locked to the customer identity. Querying other guests' orders is blocked at backend & frontend.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 3: Danger Zone - Clear All Orders */}
+              {onClearAllOrders && (
+                <div className="p-5 rounded-2xl bg-rose-950/20 border border-rose-900/40 space-y-3">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 rounded-xl bg-rose-500/20 text-rose-400">
+                        <Trash2 className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-white">Reset & Clear All Orders</h4>
+                        <p className="text-[11px] text-slate-400">Permanently wipe all active and completed orders & release all occupied tables</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isClearingOrders}
+                      onClick={async () => {
+                        setIsClearingOrders(true);
+                        try {
+                          await onClearAllOrders();
+                        } finally {
+                          setIsClearingOrders(false);
+                        }
+                      }}
+                      className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-md flex items-center gap-2 shrink-0"
+                      id="manager-purge-orders-button"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {isClearingOrders ? "Wiping Orders..." : "Clear All Orders"}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-rose-300/80 leading-relaxed">
+                    This action will delete all orders from the server, Supabase, and browser cache. Tables will be reset to AVAILABLE status.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useMemo, FormEvent } from "react";
-import { MenuItem, ApiLog, RestaurantTable, ShiftCashDrawer } from "./types";
+import { useState, useEffect, useCallback, useMemo, FormEvent, useRef } from "react";
+import { MenuItem, ApiLog, RestaurantTable, ShiftCashDrawer, CashierProfile } from "./types";
 import StatsDashboard from "./components/StatsDashboard";
 import DishCard from "./components/DishCard";
 import DishFormModal from "./components/DishFormModal";
@@ -12,7 +12,11 @@ import CashierPosModal, { SettlementRecord } from "./components/CashierPosModal"
 import CustomerOrderHistoryModal from "./components/CustomerOrderHistoryModal";
 import KitchenHistoryModal from "./components/KitchenHistoryModal";
 import ManagerAnalyticsModal from "./components/ManagerAnalyticsModal";
+import ManagerDashboardView from "./components/ManagerDashboardView";
 import ManagerAuthModal from "./components/ManagerAuthModal";
+import AuthPage from "./components/AuthPage";
+import BistroApp from "./components/bistro/BistroApp";
+import { signInWithGoogle, logOutCustomer } from "./lib/authService";
 import { 
   subscribeToMenuItems, 
   subscribeToOrders, 
@@ -30,12 +34,13 @@ import {
   saveShiftDrawerToFirestore,
   saveTableToFirestore,
   clearAllDatabaseDataFromFirestore,
-  normalizeOrderData
+  clearAllOrdersFromDatabase,
+  normalizeOrderData,
+  deduplicateOrders
 } from "./lib/firebaseDb";
 import { 
   Plus, 
   Search, 
-  RotateCw, 
   Server, 
   CheckCircle,
   AlertCircle,
@@ -64,7 +69,6 @@ import {
   Cloud,
   Database,
   Radio,
-  Trash2,
   TrendingUp,
   BarChart2,
   Coins,
@@ -100,11 +104,15 @@ export default function App() {
     }
   });
   const [isCustomerLoginOpen, setIsCustomerLoginOpen] = useState(false);
+  const [isAuthPageActive, setIsAuthPageActive] = useState(false);
+  const [authPageMode, setAuthPageMode] = useState<"signin" | "signup">("signin");
   const [isBookTableOpen, setIsBookTableOpen] = useState(false);
   const [tableBookings, setTableBookings] = useState<TableBooking[]>([]);
   const [activeBillOrder, setActiveBillOrder] = useState<BillOrder | null>(null);
   const [isBillReceiptOpen, setIsBillReceiptOpen] = useState(false);
 
+  const isPlacingOrderRef = useRef(false);
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [placedOrders, setPlacedOrders] = useState<PlacedOrder[]>([]);
   const [tables, setTables] = useState<RestaurantTable[]>([]);
   const [settlements, setSettlements] = useState<Record<string, SettlementRecord>>({});
@@ -116,6 +124,15 @@ export default function App() {
   const [isCashierPosOpen, setIsCashierPosOpen] = useState(false);
   const [shiftDrawers, setShiftDrawers] = useState<ShiftCashDrawer[]>([]);
   const [isManagerAnalyticsOpen, setIsManagerAnalyticsOpen] = useState(false);
+  const [isPrepaidOnly, setIsPrepaidOnly] = useState(false);
+  const [myCustomerOrderIds, setMyCustomerOrderIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem("my_customer_order_ids");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // URL / Path Manager, Kitchen & Cashier Guard states
   const [isManagerPath, setIsManagerPath] = useState(false);
@@ -143,6 +160,36 @@ export default function App() {
   });
   const [cashierLoginId, setCashierLoginId] = useState("");
   const [cashierLoginPass, setCashierLoginPass] = useState("");
+
+  // Cashier Operator Profile (Manager can edit)
+  const [cashierProfile, setCashierProfile] = useState<CashierProfile>(() => {
+    try {
+      const saved = localStorage.getItem("tableos_cashier_profile");
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      // ignore
+    }
+    return {
+      name: "Rahul Sharma",
+      stationId: "Station 01",
+      role: "Lead Cashier & Billing Officer",
+      employeeId: "EMP-4091",
+      shift: "Morning / General (10:00 AM - 06:00 PM)",
+      phone: "+91 98765 43210",
+      email: "cashier@tableos.internal",
+      assignedTables: "Ground Floor (T01 - T18)"
+    };
+  });
+
+  const handleUpdateCashierProfile = (newProfile: CashierProfile) => {
+    setCashierProfile(newProfile);
+    try {
+      localStorage.setItem("tableos_cashier_profile", JSON.stringify(newProfile));
+    } catch (e) {
+      // ignore
+    }
+    showToast(`Cashier profile updated for ${newProfile.name}`, "success");
+  };
 
   // Active unsettled bill for current customer (for same bill consolidation)
   const activeExistingBill = useMemo(() => {
@@ -183,6 +230,39 @@ export default function App() {
       return false;
     }) || null;
   }, [placedOrders, settlements, customerProfile]);
+
+  // Customer Orders Tracking: Filter customer's placed orders, fallback to all placed orders if none match so invoice is always viewable
+  const myOrdersForCustomer = useMemo(() => {
+    const phone = customerProfile?.phone || (customerProfile as any)?.contactNumber;
+    const name = customerProfile?.name;
+    const custId = customerProfile?.id;
+
+    const filtered = placedOrders.filter(ord => {
+      // 1. Order ID in session/local storage
+      if (myCustomerOrderIds.includes(ord.id) || (ord.order_number && myCustomerOrderIds.includes(ord.order_number))) {
+        return true;
+      }
+      // 2. Customer ID match
+      if (custId && (ord.customer_id === custId || (ord as any).customerId === custId)) {
+        return true;
+      }
+      // 3. Contact phone match
+      const ordPhone = ord.details?.contactNumber || ord.contactNumber;
+      if (phone && phone.length >= 7 && ordPhone && ordPhone.replace(/\D/g, '').includes(phone.replace(/\D/g, ''))) {
+        return true;
+      }
+      // 4. Customer Name match (non-generic)
+      const ordName = ord.details?.customerName || ord.customerName;
+      if (name && name.toLowerCase() !== "guest" && name.toLowerCase() !== "walk-in guest" &&
+          ordName && ordName.toLowerCase() === name.toLowerCase()) {
+        return true;
+      }
+      return false;
+    });
+
+    if (filtered.length > 0) return filtered;
+    return placedOrders;
+  }, [placedOrders, myCustomerOrderIds, customerProfile]);
 
   // Form modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -273,24 +353,90 @@ export default function App() {
                           sessionStorage.getItem("admin_authenticated") === "true";
 
       if (hasManager) {
-        setIsManager(managerAuth);
-        setIsKitchen(false);
+        if (managerAuth) {
+          setIsAuthPageActive(false);
+          setIsManager(true);
+          setIsKitchen(false);
+          setIsCashierPosOpen(false);
+        } else {
+          setIsAuthPageActive(true);
+          setAuthPageMode("signin");
+          setIsManager(false);
+          setIsKitchen(false);
+          setIsCashierPosOpen(false);
+        }
       } else if (hasKitchen) {
-        setIsKitchen(kitchenAuth);
-        setIsManager(false);
+        if (kitchenAuth) {
+          setIsAuthPageActive(false);
+          setIsKitchen(true);
+          setIsManager(false);
+          setIsCashierPosOpen(false);
+        } else {
+          setIsAuthPageActive(true);
+          setAuthPageMode("signin");
+          setIsKitchen(false);
+          setIsManager(false);
+          setIsCashierPosOpen(false);
+        }
       } else if (hasCashier) {
-        setIsManager(false);
-        setIsKitchen(false);
         if (cashierAuth) {
+          setIsAuthPageActive(false);
           setIsCashierPosOpen(true);
+          setIsManager(false);
+          setIsKitchen(false);
+        } else {
+          setIsAuthPageActive(true);
+          setAuthPageMode("signin");
+          setIsCashierPosOpen(false);
+          setIsManager(false);
+          setIsKitchen(false);
         }
       } else {
-        // DEFAULT / ROOT PATH: CUSTOMER PAGE ONLY!
-        // When opening the website at /, it strictly opens the customer page
+        const hasAuth = pathValue.includes("/login") || 
+                        pathValue.includes("/signin") || 
+                        pathValue.includes("/signup") || 
+                        pathValue.includes("/register") || 
+                        hashValue.includes("login") || 
+                        hashValue.includes("signin") || 
+                        hashValue.includes("signup") || 
+                        hashValue.includes("register") || 
+                        searchValue.includes("login") || 
+                        searchValue.includes("signin") || 
+                        searchValue.includes("signup") || 
+                        searchValue.includes("register") || 
+                        searchValue.includes("page=auth");
+
+        const isSignUpIntent = pathValue.includes("/signup") || 
+                               pathValue.includes("/register") || 
+                               hashValue.includes("signup") || 
+                               hashValue.includes("register") || 
+                               searchValue.includes("signup") || 
+                               searchValue.includes("register");
+
+        const hasProfileIntent = pathValue.includes("/profile") || 
+                                 pathValue.includes("/account") || 
+                                 hashValue.includes("profile") || 
+                                 hashValue.includes("account") || 
+                                 searchValue.includes("profile") || 
+                                 searchValue.includes("account");
+
         setIsManager(false);
         setIsKitchen(false);
         setIsCashierPosOpen(false);
         sessionStorage.removeItem("manager_active");
+
+        const savedCust = localStorage.getItem("customer_profile");
+        const hasSavedCustomer = Boolean(savedCust && savedCust !== "null");
+
+        if (hasAuth) {
+          setIsAuthPageActive(true);
+          setAuthPageMode(isSignUpIntent ? "signup" : "signin");
+        } else if (hasProfileIntent && !hasSavedCustomer) {
+          setIsAuthPageActive(true);
+          setAuthPageMode("signup");
+        } else {
+          setIsAuthPageActive(false);
+        }
       }
     };
 
@@ -439,37 +585,91 @@ export default function App() {
     }
   }, []);
 
-  // Fetch initial list and setup Real-Time Firebase Firestore Subscriptions on mount
+  // Determine Active User Role for Access Control:
+  // - "kitchen": Kitchen Portal (Kitchen cook sees ALL orders & tickets across all tables)
+  // - "cashier": Cashier POS (Cashier sees ALL orders, tables, settlements, bills)
+  // - "manager": Manager Desk (Manager sees ALL analytics, reports, fleet orders)
+  // - "customer": Customer (Customer strictly sees ONLY their own orders)
+  const activeStaffRole = useMemo<"kitchen" | "cashier" | "manager" | "customer">(() => {
+    if (isKitchen || isKitchenPath) return "kitchen";
+    if (isCashierPosOpen || isCashierPath) return "cashier";
+    if (isManager || isManagerPath) return "manager";
+    return "customer";
+  }, [isKitchen, isKitchenPath, isCashierPosOpen, isCashierPath, isManager, isManagerPath]);
+
+  // Fetch initial list with strict role-based access control
   const fetchOrders = useCallback(async () => {
     try {
-      const res = await fetch("/api/orders");
+      const isStaffUser = (isKitchen || isKitchenPath) || (isCashierPosOpen || isCashierPath) || (isManager || isManagerPath);
+      const role = (isKitchen || isKitchenPath) ? "kitchen" : (isCashierPosOpen || isCashierPath) ? "cashier" : (isManager || isManagerPath) ? "manager" : "customer";
+
+      const headers: Record<string, string> = {
+        "x-staff-role": role
+      };
+
+      let url = isStaffUser ? `/api/orders?role=${role}` : "/api/orders";
+
+      if (!isStaffUser) {
+        const params = new URLSearchParams();
+        if (customerProfile?.id) {
+          headers["x-customer-id"] = customerProfile.id;
+          params.set("customerId", customerProfile.id);
+        }
+        if (customerProfile?.phone) {
+          headers["x-customer-phone"] = customerProfile.phone;
+          params.set("phone", customerProfile.phone);
+        }
+        if (myCustomerOrderIds.length > 0) {
+          headers["x-order-ids"] = myCustomerOrderIds.join(",");
+          params.set("orderIds", myCustomerOrderIds.join(","));
+        }
+        if (customerProfile?.name) {
+          headers["x-customer-name"] = customerProfile.name;
+          params.set("name", customerProfile.name);
+        }
+        const qs = params.toString();
+        if (qs) url += `?${qs}`;
+      }
+
+      const res = await fetch(url, { headers });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
+        if (Array.isArray(data)) {
           const normalized = data.map((o: any) => normalizeOrderData(o));
-          setPlacedOrders(prev => {
-            const map = new Map<string, PlacedOrder>();
-            normalized.forEach(n => map.set(n.id, n));
-            prev.forEach(p => {
-              if (!map.has(p.id)) {
-                map.set(p.id, p);
-              }
-            });
-            return Array.from(map.values()).sort((a, b) => 
-              new Date(b.created_at || b.timestamp || "").getTime() - 
-              new Date(a.created_at || a.timestamp || "").getTime()
-            );
-          });
+          setPlacedOrders(deduplicateOrders(normalized));
         }
       }
     } catch (err) {
       console.warn("Failed to fetch orders from backend:", err);
     }
-  }, []);
+  }, [isKitchen, isKitchenPath, isCashierPosOpen, isCashierPath, isManager, isManagerPath, customerProfile, myCustomerOrderIds]);
+
+  // Dedicated Real-time Order Subscription responding to role shifts & customer identity
+  useEffect(() => {
+    fetchOrders();
+
+    const unsubOrders = subscribeToOrders(
+      (firebaseOrders) => {
+        if (firebaseOrders) {
+          setPlacedOrders(deduplicateOrders(firebaseOrders));
+        }
+      },
+      {
+        role: activeStaffRole,
+        customerId: customerProfile?.id,
+        phone: customerProfile?.phone,
+        orderIds: myCustomerOrderIds,
+        customerName: customerProfile?.name
+      }
+    );
+
+    return () => {
+      unsubOrders();
+    };
+  }, [activeStaffRole, customerProfile?.id, customerProfile?.phone, customerProfile?.name, myCustomerOrderIds, fetchOrders]);
 
   useEffect(() => {
     fetchDishes();
-    fetchOrders();
 
     // Initial fetch of tables from Express Backend
     fetch("/api/tables")
@@ -488,14 +688,7 @@ export default function App() {
       }
     });
 
-    // 2. Subscribe to real-time Orders across all modules
-    const unsubOrders = subscribeToOrders((firebaseOrders) => {
-      if (firebaseOrders && firebaseOrders.length > 0) {
-        setPlacedOrders(firebaseOrders);
-      }
-    });
-
-    // 3. Subscribe to real-time Table Bookings
+    // 2. Subscribe to real-time Table Bookings
     const unsubBookings = subscribeToBookings((firebaseBookings) => {
       if (firebaseBookings) {
         setTableBookings(firebaseBookings);
@@ -533,15 +726,49 @@ export default function App() {
       })
       .catch(err => console.warn("Failed to fetch shift drawers from backend:", err));
 
+    // Fetch initial global restaurant settings (prepaid_only policy)
+    fetch("/api/settings")
+      .then(res => res.json())
+      .then(data => {
+        if (data && typeof data.prepaid_only === "boolean") {
+          setIsPrepaidOnly(data.prepaid_only);
+        }
+      })
+      .catch(err => console.warn("Failed to fetch settings from backend:", err));
+
     return () => {
       unsubItems();
-      unsubOrders();
       unsubBookings();
       unsubSettlements();
       unsubTables();
       unsubDrawers();
     };
   }, [fetchDishes, fetchOrders]);
+
+  // Manager: Toggle Prepaid Dining Mode Policy
+  const handleTogglePrepaidMode = async (enabled?: boolean) => {
+    const nextVal = enabled !== undefined ? enabled : !isPrepaidOnly;
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prepaid_only: nextVal })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setIsPrepaidOnly(data.prepaid_only);
+        showToast(
+          data.prepaid_only
+            ? "Prepaid Dining Enabled: Dine-In tables must now pay upfront before food preparation."
+            : "Prepaid Dining Disabled: Dine-In tables can now pay after meal.",
+          "success"
+        );
+      }
+    } catch (e) {
+      console.error("Failed to update prepaid settings:", e);
+      showToast("Failed to update prepaid policy settings.", "error");
+    }
+  };
 
   // Category switch trigger (fetches via category parameter as explained by the user)
   const handleCategoryChange = (category: string) => {
@@ -739,6 +966,41 @@ export default function App() {
     }
   };
 
+  // FULL ORDERS RESET: Wipe all orders, items, settlements, and reset tables to AVAILABLE
+  const handleClearAllOrders = async () => {
+    if (!window.confirm("⚠️ Are you sure you want to permanently clear and wipe ALL orders from the database? Tables will be reset to AVAILABLE.")) {
+      return;
+    }
+
+    const start = performance.now();
+    try {
+      await clearAllOrdersFromDatabase();
+      setPlacedOrders([]);
+      setSettlements({});
+      setMyCustomerOrderIds([]);
+      try {
+        localStorage.removeItem("my_customer_order_ids");
+      } catch {}
+
+      // Reset floor tables to AVAILABLE
+      setTables(prev => prev.map(t => ({
+        ...t,
+        status: "AVAILABLE",
+        current_order_id: undefined,
+        current_order_number: undefined,
+        current_order_total: undefined
+      })));
+
+      const end = performance.now();
+      logApiActivity("POST", "/api/orders/reset", null, 200, { success: true }, end - start);
+      showToast("All orders have been removed and tables reset to AVAILABLE.", "success");
+    } catch (err) {
+      const end = performance.now();
+      logApiActivity("POST", "/api/orders/reset", null, 500, { error: "Reset orders failed" }, end - start);
+      showToast("Failed to clear all orders.", "error");
+    }
+  };
+
   const handleEditClick = (item: MenuItem) => {
     setEditingItem(item);
     setIsModalOpen(true);
@@ -751,6 +1013,10 @@ export default function App() {
 
   // Tray management for customer view
   const handleAddToTray = (item: MenuItem) => {
+    if (isManager) {
+      showToast("Manager account is in view-only catalog mode and cannot place orders.", "error");
+      return;
+    }
     const currentQty = tray[item.id] || 0;
     if (currentQty >= item.stockQuantity) {
       showToast(`Cannot add more "${item.name}". Only ${item.stockQuantity} items in stock.`, "error");
@@ -843,9 +1109,32 @@ export default function App() {
   };
 
   const handleConfirmOrder = async (details: OrderDetails) => {
+    if (isPlacingOrderRef.current) return;
+
+    // Strict requirement: Phone number is necessary for placing the order
+    const phoneToValidate = details.contactNumber || customerProfile?.phone || "";
+    const cleanPhone = phoneToValidate.trim().replace(/\D/g, "");
+    if (!phoneToValidate.trim() || cleanPhone.length < 10) {
+      showToast("Phone number is necessary to place your order (minimum 10 digits required).", "error");
+      setIsOrderModalOpen(true);
+      return;
+    }
+
+    isPlacingOrderRef.current = true;
+    setIsPlacingOrder(true);
+
     setIsOrderModalOpen(false);
     const trayItems = Object.entries(tray);
-    if (trayItems.length === 0) return;
+    if (trayItems.length === 0) {
+      isPlacingOrderRef.current = false;
+      setIsPlacingOrder(false);
+      return;
+    }
+
+    // Snapshot tray items and clear tray immediately to prevent duplicate submissions
+    const currentTrayDetails = [...trayItemsDetails];
+    const currentTotal = total;
+    setTray({});
 
     // Check if there is an active unsettled bill for the same table or customer
     const activeBill = placedOrders.find(ord => {
@@ -876,7 +1165,11 @@ export default function App() {
 
     showToast(activeBill ? "Adding new items to your active bill..." : "Sending order to server & kitchen queue...", "success");
 
+    const clientOrderId = activeBill ? activeBill.id : `ORD-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+
     const orderPayload = {
+      id: clientOrderId,
+      client_order_id: clientOrderId,
       active_bill_id: activeBill?.id,
       order_type: details.serviceType === "take-away" ? "TAKEAWAY" : "DINE_IN",
       serviceType: details.serviceType,
@@ -885,7 +1178,7 @@ export default function App() {
       contactNumber: details.contactNumber || customerProfile?.phone || "9876543210",
       pickupTime: details.pickupTime,
       paymentMethod: details.paymentMethod,
-      items: trayItemsDetails.map(t => ({
+      items: currentTrayDetails.map(t => ({
         menu_item_id: t.item.id,
         id: t.item.id,
         name: t.item.name,
@@ -909,21 +1202,32 @@ export default function App() {
       if (res.ok && data.success) {
         const rawServerOrder = data.order || data.data;
         const savedOrder: PlacedOrder = normalizeOrderData(rawServerOrder || {
-          id: activeBill ? activeBill.id : `ORD-${Date.now()}`,
+          id: clientOrderId,
           timestamp: activeBill ? activeBill.timestamp : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          items: trayItemsDetails.map(t => ({ name: t.item.name, qty: t.qty, price: t.item.price })),
-          total: total,
+          items: currentTrayDetails.map(t => ({ name: t.item.name, qty: t.qty, price: t.item.price })),
+          total: currentTotal,
           serviceType: details.serviceType,
           paymentMethod: details.paymentMethod,
           status: "Being Prepared",
           details: details
         });
 
-        // 2. Update local state (replacing any merged order with the consolidated bill)
-        setPlacedOrders(prev => [
+        // 2. Update local state (replacing any merged order with the consolidated bill & deduplicating)
+        setPlacedOrders(prev => deduplicateOrders([
           savedOrder, 
-          ...prev.filter(o => o.id !== savedOrder.id && (activeBill ? o.id !== activeBill.id : true))
-        ]);
+          ...prev.filter(o => 
+            o.id !== savedOrder.id && 
+            (!savedOrder.order_number || o.order_number !== savedOrder.order_number) &&
+            (activeBill ? (o.id !== activeBill.id && (!activeBill.order_number || o.order_number !== activeBill.order_number)) : true)
+          )
+        ]));
+
+        // 2.5 Record in customer's own order IDs for private viewing
+        setMyCustomerOrderIds(prev => {
+          const updated = Array.from(new Set([savedOrder.id, ...(savedOrder.order_number ? [savedOrder.order_number] : []), ...prev]));
+          localStorage.setItem("my_customer_order_ids", JSON.stringify(updated));
+          return updated;
+        });
 
         // 3. Real-time broadcast to Firestore
         saveOrderToFirestore(savedOrder).catch(e => console.warn("Firestore order broadcast:", e));
@@ -954,13 +1258,12 @@ export default function App() {
               : `🎉 Order #${savedOrder.order_number || savedOrder.id} placed! Takeaway ready in ${details.pickupTime} for ${details.customerName || "Customer"}.`);
 
         showToast(successMsg, "success");
-        setTray({});
         fetchDishes(selectedCategory);
       } else {
         // Fallback: merge locally into existing active bill if present
         if (activeBill) {
           const nextRound = (activeBill.rounds?.length || 1) + 1;
-          const newItems = trayItemsDetails.map(t => ({
+          const newItems = currentTrayDetails.map(t => ({
             name: t.item.name,
             qty: t.qty,
             price: t.item.price,
@@ -993,24 +1296,32 @@ export default function App() {
             updated_at: new Date().toISOString()
           };
 
-          setPlacedOrders(prev => prev.map(o => o.id === activeBill.id ? mergedLocalOrder : o));
+          setPlacedOrders(prev => deduplicateOrders(prev.map(o => o.id === activeBill.id ? mergedLocalOrder : o)));
+          setMyCustomerOrderIds(prev => {
+            const updated = Array.from(new Set([mergedLocalOrder.id, ...(mergedLocalOrder.order_number ? [mergedLocalOrder.order_number] : []), ...prev]));
+            localStorage.setItem("my_customer_order_ids", JSON.stringify(updated));
+            return updated;
+          });
           saveOrderToFirestore(mergedLocalOrder).catch(e => console.warn("Firestore fallback order broadcast:", e));
-          setTray({});
           showToast(`🎉 Added to your active Bill #${mergedLocalOrder.order_number || mergedLocalOrder.id} (Round ${nextRound})! Combined in same bill.`, "success");
         } else {
           const fallbackOrder: PlacedOrder = normalizeOrderData({
-            id: `ORD-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`,
+            id: clientOrderId,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            items: trayItemsDetails.map(t => ({ name: t.item.name, qty: t.qty, price: t.item.price })),
-            total: total,
+            items: currentTrayDetails.map(t => ({ name: t.item.name, qty: t.qty, price: t.item.price })),
+            total: currentTotal,
             serviceType: details.serviceType,
             paymentMethod: details.paymentMethod,
             status: "Being Prepared",
             details: details
           });
-          setPlacedOrders(prev => [fallbackOrder, ...prev.filter(o => o.id !== fallbackOrder.id)]);
+          setPlacedOrders(prev => deduplicateOrders([fallbackOrder, ...prev.filter(o => o.id !== fallbackOrder.id)]));
+          setMyCustomerOrderIds(prev => {
+            const updated = Array.from(new Set([fallbackOrder.id, ...(fallbackOrder.order_number ? [fallbackOrder.order_number] : []), ...prev]));
+            localStorage.setItem("my_customer_order_ids", JSON.stringify(updated));
+            return updated;
+          });
           saveOrderToFirestore(fallbackOrder).catch(e => console.warn("Firestore fallback order broadcast:", e));
-          setTray({});
           showToast(data.error ? `Order placed locally: ${data.error}` : "Order placed & queued for Kitchen!", "success");
         }
       }
@@ -1018,7 +1329,7 @@ export default function App() {
       console.error("Order placement network fault:", err);
       if (activeBill) {
         const nextRound = (activeBill.rounds?.length || 1) + 1;
-        const newItems = trayItemsDetails.map(t => ({
+        const newItems = currentTrayDetails.map(t => ({
           name: t.item.name,
           qty: t.qty,
           price: t.item.price,
@@ -1051,26 +1362,37 @@ export default function App() {
           updated_at: new Date().toISOString()
         };
 
-        setPlacedOrders(prev => prev.map(o => o.id === activeBill.id ? mergedLocalOrder : o));
+        setPlacedOrders(prev => deduplicateOrders(prev.map(o => o.id === activeBill.id ? mergedLocalOrder : o)));
+        setMyCustomerOrderIds(prev => {
+          const updated = Array.from(new Set([mergedLocalOrder.id, ...(mergedLocalOrder.order_number ? [mergedLocalOrder.order_number] : []), ...prev]));
+          localStorage.setItem("my_customer_order_ids", JSON.stringify(updated));
+          return updated;
+        });
         saveOrderToFirestore(mergedLocalOrder).catch(e => console.warn("Firestore fallback order broadcast:", e));
-        setTray({});
         showToast(`🎉 Added to your active Bill #${mergedLocalOrder.order_number || mergedLocalOrder.id} (Round ${nextRound})! Combined in same bill.`, "success");
       } else {
         const fallbackOrder: PlacedOrder = normalizeOrderData({
-          id: `ORD-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`,
+          id: clientOrderId,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          items: trayItemsDetails.map(t => ({ name: t.item.name, qty: t.qty, price: t.item.price })),
-          total: total,
+          items: currentTrayDetails.map(t => ({ name: t.item.name, qty: t.qty, price: t.item.price })),
+          total: currentTotal,
           serviceType: details.serviceType,
           paymentMethod: details.paymentMethod,
           status: "Being Prepared",
           details: details
         });
-        setPlacedOrders(prev => [fallbackOrder, ...prev.filter(o => o.id !== fallbackOrder.id)]);
+        setPlacedOrders(prev => deduplicateOrders([fallbackOrder, ...prev.filter(o => o.id !== fallbackOrder.id)]));
+        setMyCustomerOrderIds(prev => {
+          const updated = Array.from(new Set([fallbackOrder.id, ...(fallbackOrder.order_number ? [fallbackOrder.order_number] : []), ...prev]));
+          localStorage.setItem("my_customer_order_ids", JSON.stringify(updated));
+          return updated;
+        });
         saveOrderToFirestore(fallbackOrder).catch(e => console.warn("Firestore fallback order broadcast:", e));
-        setTray({});
         showToast("Order saved and queued for Kitchen & Cashier!", "success");
       }
+    } finally {
+      isPlacingOrderRef.current = false;
+      setIsPlacingOrder(false);
     }
   };
 
@@ -1120,18 +1442,36 @@ export default function App() {
     autoSettle?: boolean, 
     settlement?: SettlementRecord
   ) => {
-    setPlacedOrders(prev => [newOrder, ...prev]);
+    setPlacedOrders(prev => {
+      const matchIdx = prev.findIndex(
+        o => o.id === newOrder.id || 
+             (newOrder.orderNo && (o.id === newOrder.orderNo || o.orderNo === newOrder.orderNo)) ||
+             (newOrder.order_number && (o.id === newOrder.order_number || o.order_number === newOrder.order_number))
+      );
+      if (matchIdx !== -1) {
+        const copy = [...prev];
+        copy[matchIdx] = newOrder;
+        return copy;
+      }
+      return deduplicateOrders([newOrder, ...prev]);
+    });
 
-    // Sync to Firestore & Backend
+    setMyCustomerOrderIds(prev => {
+      const updated = Array.from(new Set([newOrder.id, ...(newOrder.orderNo ? [newOrder.orderNo] : []), ...(newOrder.order_number ? [newOrder.order_number] : []), ...prev]));
+      localStorage.setItem("my_customer_order_ids", JSON.stringify(updated));
+      return updated;
+    });
+
+    // Sync to Firestore & Backend (saveOrderToFirestore saves to Supabase and syncs to backend)
     saveOrderToFirestore(newOrder).catch(e => console.warn("Firestore manual order sync failed:", e));
-    fetch("/api/orders", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newOrder)
-    }).catch(e => console.warn("Backend manual order sync failed:", e));
 
     if (autoSettle && settlement) {
-      setSettlements(prev => ({ ...prev, [newOrder.id]: settlement }));
+      setSettlements(prev => ({
+        ...prev,
+        [newOrder.id]: settlement,
+        ...(newOrder.orderNo ? { [newOrder.orderNo]: settlement } : {}),
+        ...(newOrder.order_number ? { [newOrder.order_number]: settlement } : {})
+      }));
       saveSettlementToFirestore(settlement).catch(e => console.warn("Firestore settlement sync failed:", e));
       fetch("/api/settlements", {
         method: "POST",
@@ -1145,12 +1485,127 @@ export default function App() {
     }
   };
 
+  const handlePlaceBistroOrder = async (orderPayload: any) => {
+    const generatedId = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const isPaidOnline = 
+      orderPayload.paymentMethod === "UPI" || 
+      orderPayload.paymentMethod === "scanner" || 
+      orderPayload.paymentMethod === "online" || 
+      (orderPayload.specialNotes && orderPayload.specialNotes.includes("UPI Paid"));
+
+    const newOrder: PlacedOrder = {
+      id: generatedId,
+      orderNo: orderPayload.orderNo,
+      customerName: orderPayload.customerName || customerProfile?.name || "TableOs Guest",
+      contactNumber: orderPayload.customerContact || customerProfile?.phone || "",
+      customerEmail: orderPayload.customerEmail || customerProfile?.email || "",
+      customerAddress: orderPayload.customerAddress || "",
+      tableId: orderPayload.tableId || "Table 4",
+      deliveryType: orderPayload.deliveryType || "delivery",
+      items: orderPayload.items.map((it: any) => ({
+        id: it.id,
+        name: it.name,
+        price: it.price,
+        qty: it.qty,
+        spiceLevel: it.spiceLevel || "Medium",
+      })),
+      subtotal: orderPayload.subtotal,
+      tax: orderPayload.gst,
+      deliveryFee: orderPayload.deliveryFee,
+      discount: orderPayload.discount,
+      total: orderPayload.total,
+      paymentMethod: orderPayload.paymentMethod,
+      serviceType: orderPayload.deliveryType === "dine_in" ? "dine-in" : "delivery",
+      details: {
+        customerName: orderPayload.customerName || customerProfile?.name || "TableOs Guest",
+        contactNumber: orderPayload.customerContact || customerProfile?.phone || "",
+        serviceType: orderPayload.deliveryType === "dine_in" ? "dine-in" : "delivery",
+        tableNumber: orderPayload.tableId || "Table 4",
+        paymentMethod: isPaidOnline ? "scanner" : "counter",
+      },
+      status: "in_kitchen",
+      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      settled: isPaidOnline,
+      payment_status: isPaidOnline ? "PAID" : "PENDING",
+    };
+
+    if (isPaidOnline) {
+      const settlementRec: SettlementRecord = {
+        orderId: generatedId,
+        customerName: newOrder.customerName,
+        tableNumber: newOrder.tableId,
+        serviceType: (newOrder.serviceType === "dine-in" ? "dine-in" : "take-away"),
+        subtotal: newOrder.subtotal || newOrder.total,
+        discountType: newOrder.discount ? "flat" : "none",
+        discountValue: newOrder.discount || 0,
+        discountAmount: newOrder.discount || 0,
+        taxableAmount: (newOrder.subtotal || newOrder.total) - (newOrder.discount || 0),
+        isGstEnabled: true,
+        gstRatePercent: 5,
+        cgst: (newOrder.tax || 0) / 2,
+        sgst: (newOrder.tax || 0) / 2,
+        serviceCharge: 0,
+        packagingCharge: 0,
+        deliveryCharge: newOrder.deliveryFee || 0,
+        netPayable: newOrder.total,
+        paymentMethod: "upi",
+        upiTxnId: `UPI-${Date.now().toString().slice(-6)}`,
+        settledAt: new Date().toISOString(),
+      };
+
+      setSettlements((prev) => ({
+        ...prev,
+        [generatedId]: settlementRec,
+        ...(orderPayload.orderNo ? { [orderPayload.orderNo]: settlementRec } : {}),
+      }));
+
+      saveSettlementToFirestore(settlementRec).catch((e) => console.warn("Firestore settlement sync failed:", e));
+      fetch("/api/settlements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settlementRec),
+      }).catch((e) => console.warn("Backend settlement sync failed:", e));
+    }
+
+    setPlacedOrders((prev) => deduplicateOrders([newOrder, ...prev]));
+
+    setMyCustomerOrderIds((prev) => {
+      const updated = [newOrder.id, ...prev];
+      try {
+        localStorage.setItem("my_customer_order_ids", JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    try {
+      await saveOrderToFirestore(newOrder);
+    } catch (e) {
+      console.warn("Firestore save order:", e);
+    }
+
+    try {
+      await fetch("/api/orders", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-staff-role": "customer",
+          "x-customer-phone": customerProfile?.phone || "",
+        },
+        body: JSON.stringify(newOrder),
+      });
+    } catch (e) {
+      console.warn("Backend order post:", e);
+    }
+
+    return newOrder;
+  };
+
   const handleSettleOrder = (
     orderId: string, 
     settlement: SettlementRecord,
     updatedItems?: { name: string; qty: number; price: number; originalPrice?: number }[]
   ) => {
-    const existingOrder = placedOrders.find(ord => ord.id === orderId);
+    const existingOrder = placedOrders.find(ord => ord.id === orderId || ord.orderNo === orderId || ord.order_number === orderId);
     const updatedOrder: PlacedOrder = {
       ...(existingOrder || {
         id: orderId,
@@ -1178,15 +1633,21 @@ export default function App() {
 
     // 1. Immediately update React local states for instant UI reactivity across Cashier, Customer, Kitchen
     setPlacedOrders(prev => {
-      const exists = prev.some(o => o.id === orderId);
+      const exists = prev.some(o => o.id === orderId || o.orderNo === orderId || o.order_number === orderId || (existingOrder && o.id === existingOrder.id));
       if (exists) {
-        return prev.map(o => o.id === orderId ? updatedOrder : o);
+        return prev.map(o => (o.id === orderId || o.orderNo === orderId || o.order_number === orderId || (existingOrder && o.id === existingOrder.id)) ? updatedOrder : o);
       }
       return [updatedOrder, ...prev];
     });
-    setSettlements(prev => ({ ...prev, [orderId]: settlement }));
+    setSettlements(prev => ({
+      ...prev,
+      [orderId]: settlement,
+      [updatedOrder.id]: settlement,
+      ...(updatedOrder.orderNo ? { [updatedOrder.orderNo]: settlement } : {}),
+      ...(updatedOrder.order_number ? { [updatedOrder.order_number]: settlement } : {})
+    }));
 
-    if (activeBillOrder && activeBillOrder.id === orderId) {
+    if (activeBillOrder && (activeBillOrder.id === orderId || activeBillOrder.orderNo === orderId || activeBillOrder.order_number === orderId)) {
       setActiveBillOrder(updatedOrder);
     }
 
@@ -1372,6 +1833,12 @@ export default function App() {
   // Client-side filtering (Category & Search) & sorting
   const filteredAndSortedItems = items
     .filter(item => {
+      // Manager only views available dishes
+      if (isManager) {
+        const isAvail = item.isAvailable !== false && item.is_available !== false;
+        const inStock = item.stockQuantity === undefined || item.stockQuantity > 0;
+        if (!isAvail || !inStock) return false;
+      }
       const matchesCategory = selectedCategory === "All" || 
         item.category.toLowerCase().trim() === selectedCategory.toLowerCase().trim();
       const matchesSearch = !searchQuery.trim() ||
@@ -1406,113 +1873,6 @@ export default function App() {
   const subtotal = trayItemsDetails.reduce((sum, t) => sum + (t.item.price * t.qty), 0);
   const tax = subtotal * 0.08; // 8% GST tax
   const total = subtotal + tax;
-
-  if (isCashierPath && !isCashierAuthenticated) {
-    return (
-      <div className="min-h-screen bg-slate-900 flex flex-col justify-center items-center p-4 sm:p-6" id="cashier-login-root-view">
-        {/* Global Alert Toast */}
-        <AnimatePresence>
-          {toast && (
-            <motion.div
-              initial={{ opacity: 0, y: -20, x: "-50%" }}
-              animate={{ opacity: 1, y: 0, x: "-50%" }}
-              exit={{ opacity: 0, y: -20, x: "-50%" }}
-              className={`fixed top-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4.5 py-3 rounded-xl shadow-lg border text-sm font-medium ${
-                toast.type === "success" 
-                  ? "bg-emerald-50 border-emerald-100 text-emerald-800" 
-                  : "bg-rose-50 border-rose-100 text-rose-800"
-              }`}
-            >
-              {toast.type === "success" ? (
-                <CheckCircle className="h-4.5 w-4.5 text-emerald-500 shrink-0" />
-              ) : (
-                <AlertCircle className="h-4.5 w-4.5 text-rose-500 shrink-0" />
-              )}
-              <span>{toast.message}</span>
-              <button 
-                onClick={() => setToast(null)}
-                className="p-0.5 rounded hover:bg-black/5 text-slate-400 hover:text-slate-600 ml-1"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <motion.div 
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md bg-slate-950 rounded-2xl border border-slate-800 shadow-2xl p-6 sm:p-8 text-white"
-        >
-          <div className="flex flex-col items-center text-center mb-6">
-            <div className="h-14 w-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shadow-xs mb-3">
-              <Calculator className="h-7 w-7 text-emerald-400" />
-            </div>
-            <h2 className="text-xl font-extrabold text-white font-sans tracking-tight">Cashier POS Terminal</h2>
-            <p className="text-xs text-slate-400 mt-1.5 max-w-xs leading-relaxed">
-              Enter your Cashier ID and passcode to access express settlement, split billing, discounts & shift closing.
-            </p>
-          </div>
-
-          <form onSubmit={handleCashierLoginSubmit} className="space-y-4">
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-                Cashier ID
-              </label>
-              <input
-                type="text"
-                required
-                value={cashierLoginId}
-                onChange={(e) => setCashierLoginId(e.target.value)}
-                placeholder="e.g. cashier or casier"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-800 text-xs focus:outline-hidden focus:ring-2 focus:ring-emerald-500 bg-slate-900 text-white placeholder-slate-500 font-medium"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-                Passcode
-              </label>
-              <input
-                type="password"
-                required
-                value={cashierLoginPass}
-                onChange={(e) => setCashierLoginPass(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-800 text-xs focus:outline-hidden focus:ring-2 focus:ring-emerald-500 bg-slate-900 text-white placeholder-slate-500 font-medium"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 active:bg-emerald-700 text-slate-950 font-extrabold text-xs rounded-xl shadow-lg transition-all cursor-pointer text-center block mt-3"
-            >
-              Sign In & Launch POS Terminal
-            </button>
-          </form>
-
-          <div className="mt-6 pt-5 border-t border-slate-800 flex flex-col gap-4">
-            <div className="bg-slate-900 rounded-xl p-3 border border-slate-800">
-              <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Demo Cashier Credentials
-              </p>
-              <div className="flex items-center justify-between font-mono text-[10px] text-slate-300">
-                <span>ID: <strong className="text-emerald-400 font-bold">cashier</strong> or <strong className="text-emerald-400 font-bold">casier</strong></span>
-                <span>Passcode: <strong className="text-emerald-400 font-bold">cashier123</strong></span>
-              </div>
-            </div>
-
-            <button
-              onClick={handleExitCashierMode}
-              className="text-center text-xs font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              ← Back to Customer Menu View
-            </button>
-          </div>
-        </motion.div>
-      </div>
-    );
-  }
 
   if (isCashierPath && isCashierAuthenticated) {
     return (
@@ -1553,6 +1913,7 @@ export default function App() {
           orders={placedOrders}
           menuItems={items}
           settlements={settlements}
+          cashierProfile={cashierProfile}
           onCreateManualOrder={handleCreateManualOrder}
           onSettleOrder={handleSettleOrder}
           onGenerateBill={(ord) => {
@@ -1574,9 +1935,10 @@ export default function App() {
     );
   }
 
-  if (isManagerPath && !isManagerAuthenticated) {
+  // Full-Screen TableOs Enterprise Manager Command Center
+  if (isManager || (isManagerPath && isManagerAuthenticated)) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center p-4 sm:p-6" id="manager-login-portal-view">
+      <div className="min-h-screen bg-[#fbf9f4]" id="tableos-manager-dashboard-root">
         {/* Global Alert Toast */}
         <AnimatePresence>
           {toast && (
@@ -1586,19 +1948,19 @@ export default function App() {
               exit={{ opacity: 0, y: -20, x: "-50%" }}
               className={`fixed top-5 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-2.5 px-4.5 py-3 rounded-xl shadow-lg border text-sm font-medium ${
                 toast.type === "success" 
-                  ? "bg-emerald-950 border-emerald-800 text-emerald-200" 
-                  : "bg-rose-950 border-rose-800 text-rose-200"
+                  ? "bg-[#346645] border-[#4d7f5c] text-white" 
+                  : "bg-[#ba1a1a] border-[#ffdad6] text-white"
               }`}
             >
               {toast.type === "success" ? (
-                <CheckCircle className="h-4.5 w-4.5 text-emerald-400 shrink-0" />
+                <CheckCircle className="h-4.5 w-4.5 text-white shrink-0" />
               ) : (
-                <AlertCircle className="h-4.5 w-4.5 text-rose-400 shrink-0" />
+                <AlertCircle className="h-4.5 w-4.5 text-white shrink-0" />
               )}
               <span>{toast.message}</span>
               <button 
                 onClick={() => setToast(null)}
-                className="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-slate-200 ml-1"
+                className="p-0.5 rounded hover:bg-white/20 text-white ml-1 cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1606,85 +1968,248 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        <motion.div 
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md bg-slate-900 rounded-2xl border border-slate-800 shadow-2xl p-6 sm:p-8"
-        >
-          <div className="flex flex-col items-center text-center mb-6">
-            <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-slate-950 flex items-center justify-center shadow-lg mb-3">
-              <ShieldCheck className="h-6 w-6 text-slate-950" />
-            </div>
-            <h2 className="text-lg font-black text-white tracking-tight">Manager & Executive Portal</h2>
-            <p className="text-xs text-slate-400 mt-1.5 max-w-xs leading-relaxed">
-              Restricted to authorized restaurant management. Enter credentials to unlock real-time revenue, net cash flow, and audits.
-            </p>
-          </div>
+        <ManagerDashboardView
+          orders={placedOrders}
+          settlements={settlements}
+          menuItems={items}
+          shiftDrawers={shiftDrawers}
+          tables={tables}
+          tableBookings={tableBookings}
+          cashierProfile={cashierProfile}
+          onUpdateCashierProfile={handleUpdateCashierProfile}
+          onExitManagerMode={handleExitManagerMode}
+          onOpenCashierPos={() => setIsCashierPosOpen(true)}
+          onOpenKitchen={() => {
+            setIsManager(false);
+            setIsKitchen(true);
+            showToast("Switched to Kitchen Staff live desk.", "success");
+          }}
+          onGenerateBill={(ord) => {
+            setActiveBillOrder(ord);
+            setIsBillReceiptOpen(true);
+          }}
+          onEditOrder={(ord) => {
+            setEditingOrder(ord);
+            setIsEditOrderOpen(true);
+          }}
+          onSaveShiftDrawer={handleSaveShiftDrawer}
+          onUpdateMenuItemStock={handleUpdateMenuItemStock}
+          onToggleMenuItemAvailability={async (itemId, isAvailable) => {
+            const item = items.find(i => i.id === itemId);
+            if (!item) return;
+            const updated = { ...item, isAvailable, is_available: isAvailable };
+            handleFormSubmit(updated);
+          }}
+          onAddNewDish={() => {
+            setEditingItem(null);
+            setIsModalOpen(true);
+          }}
+          isPrepaidOnly={isPrepaidOnly}
+          onTogglePrepaidMode={handleTogglePrepaidMode}
+          onClearAllOrders={handleClearAllOrders}
+          onShowToast={showToast}
+        />
 
-          <form onSubmit={handleManagerLoginSubmit} className="space-y-4">
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-                Manager / Admin ID
-              </label>
-              <input
-                type="text"
-                required
-                value={managerLoginId}
-                onChange={(e) => setManagerLoginId(e.target.value)}
-                placeholder="e.g. manager"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-800 text-xs focus:outline-hidden focus:ring-2 focus:ring-emerald-500 bg-slate-950 text-white placeholder-slate-500 font-medium"
-              />
-            </div>
+        {/* Modals needed in Manager Mode */}
+        <BillReceiptModal
+          isOpen={isBillReceiptOpen}
+          onClose={() => setIsBillReceiptOpen(false)}
+          order={activeBillOrder}
+          isSettled={activeBillOrder ? !!settlements[activeBillOrder.id] : false}
+          isCashier={true}
+          onUpdateBillStatus={handleUpdateBillStatus}
+        />
 
-            <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-                Passcode
-              </label>
-              <input
-                type="password"
-                required
-                value={managerLoginPass}
-                onChange={(e) => setManagerLoginPass(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-800 text-xs focus:outline-hidden focus:ring-2 focus:ring-emerald-500 bg-slate-950 text-white placeholder-slate-500 font-medium"
-              />
-            </div>
+        <CashierPosModal
+          isOpen={isCashierPosOpen}
+          onClose={() => setIsCashierPosOpen(false)}
+          orders={placedOrders}
+          menuItems={items}
+          settlements={settlements}
+          cashierProfile={cashierProfile}
+          onCreateManualOrder={handleCreateManualOrder}
+          onSettleOrder={handleSettleOrder}
+          onGenerateBill={(ord) => {
+            setActiveBillOrder(ord);
+            setIsBillReceiptOpen(true);
+          }}
+        />
 
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-xs rounded-xl shadow-lg transition-all cursor-pointer text-center block mt-3"
-            >
-              Authorize & Access Executive Analytics
-            </button>
-          </form>
+        <EditOrderModal
+          isOpen={isEditOrderOpen}
+          onClose={() => {
+            setIsEditOrderOpen(false);
+            setEditingOrder(null);
+          }}
+          order={editingOrder}
+          onSaveOrder={handleSaveEditedOrder}
+        />
 
-          <div className="mt-6 pt-5 border-t border-slate-800 flex flex-col gap-4">
-            <div className="bg-slate-950 rounded-xl p-3 border border-slate-800">
-              <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Demo Manager Credentials
-              </p>
-              <div className="flex items-center justify-between font-mono text-[10px] text-slate-300">
-                <span>ID: <strong className="text-emerald-400 font-bold">manager</strong></span>
-                <span>Passcode: <strong className="text-emerald-400 font-bold">manager123</strong></span>
-              </div>
-            </div>
-
-            <button
-              onClick={handleExitManagerMode}
-              className="text-center text-xs font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              ← Back to Customer Menu View
-            </button>
-          </div>
-        </motion.div>
+        <DishFormModal
+          isOpen={isModalOpen}
+          onClose={() => {
+            setIsModalOpen(false);
+            setEditingItem(null);
+          }}
+          onSubmit={handleFormSubmit}
+          editingItem={editingItem}
+        />
       </div>
     );
   }
 
-  if (isKitchenPath && !isKitchenAuthenticated) {
+  // If staff path requested but not authenticated, render the Unified Auth Portal
+  if ((isManagerPath && !isManagerAuthenticated) || (isKitchenPath && !isKitchenAuthenticated) || (isCashierPath && !isCashierAuthenticated)) {
     return (
-      <div className="min-h-screen bg-slate-50/50 flex flex-col justify-center items-center p-4 sm:p-6" id="app-root-view">
-        {/* Global Alert Toast */}
+      <AuthPage
+        initialMode={authPageMode}
+        userDetectedEmail="muthukumar82508@gmail.com"
+        onManagerLogin={() => {
+          sessionStorage.setItem("manager_authenticated", "true");
+          sessionStorage.setItem("manager_active", "true");
+          localStorage.setItem("manager_authenticated", "true");
+          setIsManagerAuthenticated(true);
+          setIsAuthPageActive(false);
+          setIsManager(true);
+          setIsKitchen(false);
+          setIsCashierPosOpen(false);
+          setIsKitchenPath(false);
+          setIsCashierPath(false);
+          setIsManagerPath(true);
+          showToast("Executive Authorization Granted! Welcome, General Manager.", "success");
+        }}
+        onKitchenLogin={() => {
+          sessionStorage.setItem("kitchen_authenticated", "true");
+          sessionStorage.setItem("kitchen_active", "true");
+          localStorage.setItem("kitchen_authenticated", "true");
+          setIsKitchenAuthenticated(true);
+          setIsAuthPageActive(false);
+          setIsKitchen(true);
+          setIsManager(false);
+          setIsCashierPosOpen(false);
+          setIsManagerPath(false);
+          setIsCashierPath(false);
+          setIsKitchenPath(true);
+          showToast("Kitchen staff authenticated. Live KOT & Order Queue loaded.", "success");
+        }}
+        onCashierLogin={() => {
+          sessionStorage.setItem("cashier_authenticated", "true");
+          sessionStorage.setItem("cashier_active", "true");
+          localStorage.setItem("cashier_authenticated", "true");
+          setIsCashierAuthenticated(true);
+          setIsAuthPageActive(false);
+          setIsCashierPosOpen(true);
+          setIsManager(false);
+          setIsKitchen(false);
+          setIsManagerPath(false);
+          setIsKitchenPath(false);
+          setIsCashierPath(true);
+          showToast("Cashier authenticated. POS & Billing Terminal active.", "success");
+        }}
+        onSuccess={(profile) => {
+          setCustomerProfile(profile);
+          setIsAuthPageActive(false);
+          if (window.location.hash.includes("login") || window.location.hash.includes("signup") || window.location.hash.includes("signin") || window.location.hash.includes("register")) {
+            window.location.hash = "";
+          }
+          if (window.location.search.includes("login") || window.location.search.includes("signup") || window.location.search.includes("page=auth")) {
+            window.history.replaceState(null, "", window.location.pathname);
+          }
+          showToast(`Welcome, ${profile.name}! Signed in successfully with ${profile.authProvider === 'google' ? 'Google' : 'email'}.`, "success");
+        }}
+        onBackToMenu={() => {
+          setIsAuthPageActive(false);
+          setIsManagerPath(false);
+          setIsKitchenPath(false);
+          setIsCashierPath(false);
+          if (window.location.hash.includes("login") || window.location.hash.includes("signup") || window.location.hash.includes("signin") || window.location.hash.includes("register") || window.location.hash.includes("manager") || window.location.hash.includes("kitchen") || window.location.hash.includes("cashier")) {
+            window.location.hash = "";
+          }
+          if (window.location.search.includes("login") || window.location.search.includes("signup") || window.location.search.includes("page=auth") || window.location.search.includes("manager") || window.location.search.includes("kitchen") || window.location.search.includes("cashier")) {
+            window.history.replaceState(null, "", window.location.pathname);
+          }
+        }}
+      />
+    );
+  }
+
+  // Dedicated Full-Page Unified Auth Portal (Customers, Manager, Kitchen, Cashier)
+  if (isAuthPageActive && !isKitchen && !isManager && !isCashierPosOpen) {
+    return (
+      <AuthPage
+        initialMode={authPageMode}
+        userDetectedEmail="muthukumar82508@gmail.com"
+        onManagerLogin={() => {
+          sessionStorage.setItem("manager_authenticated", "true");
+          sessionStorage.setItem("manager_active", "true");
+          localStorage.setItem("manager_authenticated", "true");
+          setIsManagerAuthenticated(true);
+          setIsAuthPageActive(false);
+          setIsManager(true);
+          setIsKitchen(false);
+          setIsCashierPosOpen(false);
+          setIsKitchenPath(false);
+          setIsCashierPath(false);
+          setIsManagerPath(true);
+          showToast("Executive Authorization Granted! Welcome, General Manager.", "success");
+        }}
+        onKitchenLogin={() => {
+          sessionStorage.setItem("kitchen_authenticated", "true");
+          sessionStorage.setItem("kitchen_active", "true");
+          localStorage.setItem("kitchen_authenticated", "true");
+          setIsKitchenAuthenticated(true);
+          setIsAuthPageActive(false);
+          setIsKitchen(true);
+          setIsManager(false);
+          setIsCashierPosOpen(false);
+          setIsManagerPath(false);
+          setIsCashierPath(false);
+          setIsKitchenPath(true);
+          showToast("Kitchen staff authenticated. Live KOT & Order Queue loaded.", "success");
+        }}
+        onCashierLogin={() => {
+          sessionStorage.setItem("cashier_authenticated", "true");
+          sessionStorage.setItem("cashier_active", "true");
+          localStorage.setItem("cashier_authenticated", "true");
+          setIsCashierAuthenticated(true);
+          setIsAuthPageActive(false);
+          setIsCashierPosOpen(true);
+          setIsManager(false);
+          setIsKitchen(false);
+          setIsManagerPath(false);
+          setIsKitchenPath(false);
+          setIsCashierPath(true);
+          showToast("Cashier authenticated. POS & Billing Terminal active.", "success");
+        }}
+        onSuccess={(profile) => {
+          setCustomerProfile(profile);
+          setIsAuthPageActive(false);
+          if (window.location.hash.includes("login") || window.location.hash.includes("signup") || window.location.hash.includes("signin") || window.location.hash.includes("register")) {
+            window.location.hash = "";
+          }
+          if (window.location.search.includes("login") || window.location.search.includes("signup") || window.location.search.includes("page=auth")) {
+            window.history.replaceState(null, "", window.location.pathname);
+          }
+          showToast(`Welcome, ${profile.name}! Signed in successfully with ${profile.authProvider === 'google' ? 'Google' : 'email'}.`, "success");
+        }}
+        onBackToMenu={() => {
+          setIsAuthPageActive(false);
+          if (window.location.hash.includes("login") || window.location.hash.includes("signup") || window.location.hash.includes("signin") || window.location.hash.includes("register")) {
+            window.location.hash = "";
+          }
+          if (window.location.search.includes("login") || window.location.search.includes("signup") || window.location.search.includes("page=auth")) {
+            window.history.replaceState(null, "", window.location.pathname);
+          }
+        }}
+      />
+    );
+  }
+
+  // Customer View: Render the complete Bistro Design System App
+  if (!isKitchen && !isManager) {
+    return (
+      <div className="min-h-screen bg-[#faf9f6] flex flex-col justify-between font-sans" id="app-root-view">
+        {/* Global Toast */}
         <AnimatePresence>
           {toast && (
             <motion.div
@@ -1713,77 +2238,113 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        <motion.div 
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-md p-6 sm:p-8"
-        >
-          <div className="flex flex-col items-center text-center mb-6">
-            <div className="h-12 w-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center shadow-xs mb-3">
-              <ChefHat className="h-6 w-6 text-emerald-400" />
-            </div>
-            <h2 className="text-lg font-bold text-slate-950 font-sans tracking-tight">Kitchen Portal</h2>
-            <p className="text-xs text-slate-500 mt-1.5 max-w-xs leading-relaxed">
-              Enter your kitchen credentials to unlock menu dishes, stock levels, and category setups.
-            </p>
-          </div>
+        <BistroApp
+          isPrepaidOnly={isPrepaidOnly}
+          customerProfile={customerProfile}
+          onProfileUpdated={(p) => setCustomerProfile(p)}
+          onOpenAuthPage={(mode) => {
+            setAuthPageMode(mode);
+            setIsAuthPageActive(true);
+          }}
+          onOpenAuthModal={() => {
+            setAuthPageMode("signin");
+            setIsAuthPageActive(true);
+          }}
+          onOpenKitchen={() => {
+            window.history.pushState({}, "", "/kitchen");
+            window.dispatchEvent(new Event("popstate"));
+          }}
+          onOpenCashier={() => {
+            setIsCashierPosOpen(true);
+          }}
+          onOpenManager={() => {
+            window.history.pushState({}, "", "/manager");
+            window.dispatchEvent(new Event("popstate"));
+          }}
+          myCustomerOrders={myOrdersForCustomer}
+          onPlaceRealOrder={handlePlaceBistroOrder}
+          onShowToast={showToast}
+          backendMenuItems={items}
+          onViewInvoice={(ord) => {
+            setActiveBillOrder(ord);
+            setIsBillReceiptOpen(true);
+          }}
+        />
 
-          <form onSubmit={handleKitchenLoginSubmit} className="space-y-4">
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                Kitchen ID
-              </label>
-              <input
-                type="text"
-                required
-                value={loginId}
-                onChange={(e) => setLoginId(e.target.value)}
-                placeholder="e.g. kitchen"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-hidden focus:ring-2 focus:ring-slate-400 bg-slate-50/50 text-slate-900 placeholder-slate-400 font-medium"
-              />
-            </div>
+        {/* Customer Login Modal */}
+        <CustomerLoginModal
+          isOpen={isCustomerLoginOpen}
+          onClose={() => setIsCustomerLoginOpen(false)}
+          onLoginSuccess={(profile) => {
+            setCustomerProfile(profile);
+            showToast(`Welcome, ${profile.name}! Customer account signed in.`, "success");
+          }}
+          onManagerLogin={() => {
+            sessionStorage.setItem("manager_authenticated", "true");
+            sessionStorage.setItem("manager_active", "true");
+            localStorage.setItem("manager_authenticated", "true");
+            setIsManagerAuthenticated(true);
+            setIsAuthPageActive(false);
+            setIsManager(true);
+            setIsKitchen(false);
+            setIsCashierPosOpen(false);
+            setIsCustomerLoginOpen(false);
+            showToast("Executive Authorization Granted! Welcome, General Manager.", "success");
+          }}
+          onKitchenLogin={() => {
+            sessionStorage.setItem("kitchen_authenticated", "true");
+            sessionStorage.setItem("kitchen_active", "true");
+            localStorage.setItem("kitchen_authenticated", "true");
+            setIsKitchenAuthenticated(true);
+            setIsAuthPageActive(false);
+            setIsKitchen(true);
+            setIsManager(false);
+            setIsCashierPosOpen(false);
+            setIsCustomerLoginOpen(false);
+            showToast("Kitchen staff authenticated. Live KOT & Order Queue loaded.", "success");
+          }}
+          onCashierLogin={() => {
+            sessionStorage.setItem("cashier_authenticated", "true");
+            sessionStorage.setItem("cashier_active", "true");
+            localStorage.setItem("cashier_authenticated", "true");
+            setIsCashierAuthenticated(true);
+            setIsAuthPageActive(false);
+            setIsCashierPosOpen(true);
+            setIsManager(false);
+            setIsKitchen(false);
+            setIsCustomerLoginOpen(false);
+            showToast("Cashier authenticated. POS & Billing Terminal active.", "success");
+          }}
+          onOpenFullAuthPage={(mode) => {
+            setAuthPageMode(mode);
+            setIsAuthPageActive(true);
+          }}
+        />
 
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                Passcode
-              </label>
-              <input
-                type="password"
-                required
-                value={loginPass}
-                onChange={(e) => setLoginPass(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-hidden focus:ring-2 focus:ring-slate-400 bg-slate-50/50 text-slate-900 placeholder-slate-400 font-medium"
-              />
-            </div>
+        {/* Cashier Modal */}
+        <CashierPosModal
+          isOpen={isCashierPosOpen}
+          onClose={() => setIsCashierPosOpen(false)}
+          orders={placedOrders}
+          menuItems={items}
+          settlements={settlements}
+          onCreateManualOrder={handleCreateManualOrder}
+          onSettleOrder={handleSettleOrder}
+          onGenerateBill={(ord) => {
+            setActiveBillOrder(ord);
+            setIsBillReceiptOpen(true);
+          }}
+        />
 
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-slate-950 hover:bg-slate-850 active:bg-slate-900 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer text-center block mt-3"
-            >
-              Sign In & Authorize
-            </button>
-          </form>
-
-          <div className="mt-6 pt-5 border-t border-slate-100 flex flex-col gap-4">
-            <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
-              <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                Demo Credentials
-              </p>
-              <div className="flex items-center justify-between font-mono text-[10px] text-slate-600">
-                <span>ID: <strong className="text-slate-800 font-bold">kitchen</strong></span>
-                <span>Passcode: <strong className="text-slate-800 font-bold">kitchen123</strong></span>
-              </div>
-            </div>
-
-            <button
-              onClick={handleExitKitchenMode}
-              className="text-center text-xs font-bold text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-            >
-              ← Back to Customer Menu
-            </button>
-          </div>
-        </motion.div>
+        {/* Bill Receipt Modal */}
+        <BillReceiptModal
+          isOpen={isBillReceiptOpen}
+          onClose={() => setIsBillReceiptOpen(false)}
+          order={activeBillOrder}
+          isSettled={activeBillOrder ? !!settlements[activeBillOrder.id] : false}
+          isCashier={isCashierPath || isCashierPosOpen}
+          onUpdateBillStatus={handleUpdateBillStatus}
+        />
       </div>
     );
   }
@@ -1830,20 +2391,20 @@ export default function App() {
               isManager 
                 ? "bg-gradient-to-br from-emerald-600 to-teal-800 text-white" 
                 : isKitchen 
-                ? "bg-slate-900 text-white" 
+                ? "bg-[#346645] text-white" 
                 : "bg-gradient-to-br from-amber-500 to-amber-700 text-white"
             }`}>
               {isManager ? (
                 <ShieldCheck className="h-6 w-6 text-emerald-300" />
               ) : isKitchen ? (
-                <ChefHat className="h-6 w-6 text-emerald-400" />
+                <ChefHat className="h-6 w-6 text-white" />
               ) : (
                 <UtensilsCrossed className="h-6 w-6 text-amber-100" />
               )}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-extrabold tracking-tight text-slate-950">
+                <h1 className="text-xl font-extrabold tracking-tight text-[#1b1c19]">
                   {isManager 
                     ? "Restaurant Management & Executive Portal" 
                     : isKitchen 
@@ -1856,7 +2417,7 @@ export default function App() {
                   </span>
                 )}
                 {isKitchen && !isManager && (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-900 border border-blue-300 uppercase tracking-wide">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-[#346645]/10 text-[#346645] border border-[#346645]/20 uppercase tracking-wide">
                     Kitchen Staff
                   </span>
                 )}
@@ -1908,46 +2469,122 @@ export default function App() {
                       Active: ₹{customerActiveBill.total.toFixed(0)}
                     </span>
                   ) : (
-                    placedOrders.length > 0 && (
+                    myOrdersForCustomer.length > 0 && (
                       <span className="bg-slate-800 text-slate-300 px-1.5 py-0.2 rounded-md font-mono text-[10px]">
-                        {placedOrders.length}
+                        {myOrdersForCustomer.length}
                       </span>
                     )
                   )}
                 </button>
 
                 {customerProfile ? (
-                  <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200/80 px-3 py-1 rounded-lg">
+                  <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-xl shadow-xs">
                     <button
                       onClick={() => setIsCustomerHistoryOpen(true)}
-                      className="flex items-center gap-1.5 hover:text-emerald-950 transition cursor-pointer"
-                      title="Open Account History"
+                      className="flex items-center gap-2 hover:text-emerald-950 transition cursor-pointer text-left"
+                      title="Open Account & Order History"
                     >
-                      <User className="h-3.5 w-3.5 text-emerald-700" />
-                      <span className="text-xs font-bold text-emerald-900 hover:underline">{customerProfile.name}</span>
+                      {customerProfile.photoURL ? (
+                        <img 
+                          src={customerProfile.photoURL} 
+                          alt={customerProfile.name}
+                          referrerPolicy="no-referrer"
+                          className="w-6 h-6 rounded-full border border-emerald-300 object-cover" 
+                        />
+                      ) : (
+                        <div className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px] font-bold">
+                          {customerProfile.name.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="flex flex-col">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-emerald-950 hover:underline leading-none">
+                            {customerProfile.name}
+                          </span>
+                          {customerProfile.authProvider === "google" && (
+                            <span title="Signed in with Google" className="inline-flex items-center">
+                              <svg className="w-3 h-3" viewBox="0 0 24 24">
+                                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.34 24 12 24z" />
+                                <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z" />
+                                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
+                              </svg>
+                            </span>
+                          )}
+                        </div>
+                        {customerProfile.email && (
+                          <span className="text-[10px] text-slate-500 truncate max-w-[120px] sm:max-w-[150px]">
+                            {customerProfile.email}
+                          </span>
+                        )}
+                      </div>
                     </button>
                     <button
-                      onClick={() => {
-                        localStorage.removeItem("customer_profile");
+                      onClick={async () => {
+                        await logOutCustomer();
                         setCustomerProfile(null);
                         showToast("Logged out of customer account.");
                       }}
-                      className="p-1 hover:bg-emerald-100 rounded text-emerald-700 transition-colors cursor-pointer"
+                      className="p-1 hover:bg-emerald-100 rounded-lg text-emerald-700 transition-colors cursor-pointer ml-1"
                       title="Sign Out"
                       id="customer-logout-btn"
                     >
-                      <LogOut className="h-3 w-3" />
+                      <LogOut className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ) : (
-                  <button
-                    onClick={() => setIsCustomerLoginOpen(true)}
-                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
-                    id="customer-login-modal-trigger"
-                  >
-                    <LogIn className="h-3.5 w-3.5" />
-                    Customer Sign In
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {/* Google Auth Direct Quick Button */}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const profile = await signInWithGoogle();
+                          setCustomerProfile(profile);
+                          showToast(`Welcome, ${profile.name}! Signed in with Google.`, "success");
+                        } catch (err: any) {
+                          showToast(err?.message || "Google sign in failed.", "error");
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-xs transition-all flex items-center gap-2 cursor-pointer"
+                      id="header-google-signin-btn"
+                      title="Quick 1-Click Sign In with Google"
+                    >
+                      <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
+                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.34 24 12 24z" />
+                        <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z" />
+                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
+                      </svg>
+                      <span className="hidden sm:inline">Google Sign In</span>
+                    </button>
+
+                    {/* Dedicated Sign In Page / Modal */}
+                    <button
+                      onClick={() => {
+                        setAuthPageMode("signin");
+                        setIsAuthPageActive(true);
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      id="customer-login-modal-trigger"
+                    >
+                      <LogIn className="h-3.5 w-3.5" />
+                      <span>Sign In</span>
+                    </button>
+
+                    {/* Sign Up Page Link */}
+                    <button
+                      onClick={() => {
+                        setAuthPageMode("signup");
+                        setIsAuthPageActive(true);
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 transition-all flex items-center gap-1.5 cursor-pointer border border-slate-200"
+                      id="customer-signup-btn"
+                    >
+                      <User className="h-3.5 w-3.5 text-slate-600" />
+                      <span>Sign Up</span>
+                    </button>
+                  </div>
                 )}
               </>
             )}
@@ -2002,39 +2639,20 @@ export default function App() {
               </button>
             )}
 
-            <button
-              onClick={() => fetchDishes(selectedCategory)}
-              className="p-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-lg transition-colors shadow-xs hover:border-slate-300 cursor-pointer"
-              title="Reload menu from server"
-              id="reload-menu-btn"
-            >
-              <RotateCw className="h-4.5 w-4.5" />
-            </button>
-
-            {(isKitchen || isManager) && (
+            {isKitchen && (
               <>
                 <button
-                  onClick={handleResetDatabase}
-                  className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors border border-rose-200 cursor-pointer"
-                  title="Reset database and delete all menu items"
-                  id="reset-db-btn"
-                >
-                  <Trash2 className="h-4 w-4 text-rose-600" />
-                  Reset DB
-                </button>
-
-                <button
                   onClick={() => setIsKitchenHistoryOpen(true)}
-                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-750 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors border border-slate-700 cursor-pointer"
+                  className="px-3.5 py-2 bg-[#f5f3ee] hover:bg-[#f0eee9] text-[#1b1c19] text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors border border-[#e4e2dd] cursor-pointer shadow-xs"
                   id="kitchen-history-modal-btn"
                 >
-                  <Receipt className="h-4 w-4 text-emerald-400" />
+                  <Receipt className="h-4 w-4 text-[#346645]" />
                   KOT Logs & History
                 </button>
 
                 <button
                   onClick={handleAddNewClick}
-                  className="px-4 py-2 bg-slate-950 hover:bg-slate-850 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+                  className="px-4 py-2 bg-[#e05a47] hover:bg-[#c94a38] text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer active:scale-95"
                   id="add-new-dish-btn"
                 >
                   <Plus className="h-4 w-4" />
@@ -2064,20 +2682,20 @@ export default function App() {
 
         {/* Live Kitchen Orders & Status Management Panel */}
         {isKitchen && (
-          <div className="bg-slate-900 text-white p-5 rounded-2xl border border-slate-800 mb-6 shadow-xl space-y-4" id="kitchen-orders-manager-panel">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="bg-white text-[#1b1c19] p-5 rounded-3xl border border-[#e4e2dd] mb-6 shadow-xs space-y-4" id="kitchen-orders-manager-panel">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#e4e2dd]/60 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-emerald-500/20 text-emerald-400 rounded-xl">
+                <div className="p-2 bg-[#346645] text-white rounded-xl shadow-xs">
                   <ChefHat className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-base flex items-center gap-2 text-white">
-                    Live Kitchen Orders & Status Manager
-                    <span className="text-xs bg-emerald-500 text-slate-950 font-extrabold px-2.5 py-0.5 rounded-full">
+                  <h3 className="font-bold text-base flex items-center gap-2 text-[#1b1c19]">
+                    Live Kitchen Orders &amp; Status Manager
+                    <span className="text-xs bg-[#346645] text-white font-extrabold px-2.5 py-0.5 rounded-full font-mono">
                       {placedOrders.length} Active
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-[#56423c]">
                     Real-time status updates: Being Prepared ➔ Prepared ➔ Order Ready ➔ Delivered
                   </p>
                 </div>
@@ -2085,54 +2703,54 @@ export default function App() {
             </div>
 
             {placedOrders.length === 0 ? (
-              <div className="text-center py-6 bg-slate-800/40 rounded-xl border border-slate-800 text-slate-400 text-xs">
-                <Clock className="h-7 w-7 text-slate-500 mx-auto mb-2" />
-                <p className="font-bold text-slate-300">No active kitchen orders</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">When customers or waiters place orders, they will appear here live.</p>
+              <div className="text-center py-8 bg-[#faf9f6] rounded-2xl border border-[#e4e2dd] text-[#56423c] text-xs">
+                <Clock className="h-7 w-7 text-[#8a726a] mx-auto mb-2 opacity-60" />
+                <p className="font-bold text-[#1b1c19]">No active kitchen orders</p>
+                <p className="text-[11px] text-[#56423c] mt-0.5">When customers or waiters place orders, they will appear here live.</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-h-[500px] overflow-y-auto pr-1">
                 {placedOrders.map((ord) => {
                   const statusColors = {
-                    "Being Prepared": "bg-amber-500/20 text-amber-300 border-amber-500/40",
-                    "Prepared": "bg-blue-500/20 text-blue-300 border-blue-500/40",
-                    "Order Ready": "bg-purple-500/20 text-purple-300 border-purple-500/40",
-                    "Delivered": "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                    "Being Prepared": "bg-[#ffddbb] text-[#603900] border-[#e4e2dd]",
+                    "Prepared": "bg-[#f0eee9] text-[#1b1c19] border-[#e4e2dd]",
+                    "Order Ready": "bg-[#ffdcc1] text-[#885200] border-[#e4e2dd]",
+                    "Delivered": "bg-[#b9efc5] text-[#00210e] border-[#346645]/30"
                   }[ord.status || "Being Prepared"];
 
                   return (
-                    <div key={ord.id} className="p-4 bg-slate-800/90 rounded-xl border border-slate-700/80 space-y-3 flex flex-col justify-between">
+                    <div key={ord.id} className="p-4 bg-[#faf9f6] rounded-2xl border border-[#e4e2dd] space-y-3 flex flex-col justify-between hover:border-[#e05a47]/30 transition-all shadow-xs">
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="font-mono text-emerald-400 font-extrabold">{ord.id}</span>
-                          <span className="text-slate-400 text-[11px]">{ord.timestamp}</span>
+                          <span className="font-mono text-[#e05a47] font-bold">{ord.id}</span>
+                          <span className="text-[#56423c] text-[11px]">{ord.timestamp}</span>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-                          <span className="font-bold text-slate-200">
+                          <span className="font-bold text-[#1b1c19]">
                             {ord.serviceType === "dine-in" ? `Dine-In (Table #${ord.details?.tableNumber || "1"})` : `Takeaway (${ord.details?.pickupTime || "Immediate"})`}
                           </span>
-                          <span className="text-slate-400">{ord.details?.customerName || "Guest"}</span>
+                          <span className="text-[#56423c]">{ord.details?.customerName || "Guest"}</span>
                         </div>
 
                         {/* Status Badge */}
                         <div className="pt-0.5">
-                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${statusColors}`}>
+                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${statusColors}`}>
                             <span className="w-2 h-2 rounded-full bg-current animate-ping" />
                             Status: {ord.status || "Being Prepared"}
                           </span>
                         </div>
 
                         {/* Items List */}
-                        <div className="bg-slate-900/80 p-2.5 rounded-lg space-y-1 text-xs border border-slate-800">
+                        <div className="bg-white p-3 rounded-xl space-y-1 text-xs border border-[#e4e2dd]">
                           {(ord.items || []).map((it, idx) => (
-                            <div key={idx} className="flex justify-between text-slate-300">
-                              <span><strong className="text-emerald-400">{it.qty}x</strong> {it.name}</span>
-                              <span className="font-mono text-slate-400">₹{((it.price || 0) * (it.qty || 1)).toFixed(2)}</span>
+                            <div key={idx} className="flex justify-between text-[#1b1c19]">
+                              <span><strong className="text-[#346645]">{it.qty}x</strong> {it.name}</span>
+                              <span className="font-mono text-[#56423c]">₹{((it.price || 0) * (it.qty || 1)).toFixed(2)}</span>
                             </div>
                           ))}
                           {ord.specialNotes && (
-                            <div className="pt-1.5 border-t border-slate-800 text-[11px] text-amber-300 italic">
+                            <div className="pt-1.5 border-t border-[#e4e2dd]/60 text-[11px] text-[#e05a47] italic">
                               Note: {ord.specialNotes}
                             </div>
                           )}
@@ -2140,17 +2758,17 @@ export default function App() {
                       </div>
 
                       {/* Status Update Quick Stepper */}
-                      <div className="space-y-2 pt-2 border-t border-slate-700/80">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Update Status</p>
+                      <div className="space-y-2 pt-2 border-t border-[#e4e2dd]/60">
+                        <p className="text-[10px] font-bold text-[#56423c] uppercase tracking-wider">Update Status</p>
                         <div className="grid grid-cols-2 gap-1.5">
                           {(["Being Prepared", "Prepared", "Order Ready", "Delivered"] as OrderStatus[]).map((st) => (
                             <button
                               key={st}
                               onClick={() => handleQuickStatusChange(ord.id, st)}
-                              className={`py-1 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                              className={`py-1.5 px-2 rounded-xl text-[10px] font-bold transition-all cursor-pointer ${
                                 ord.status === st
-                                  ? "bg-emerald-500 text-slate-950 shadow-xs font-extrabold"
-                                  : "bg-slate-700 hover:bg-slate-650 text-slate-300"
+                                  ? "bg-[#346645] text-white shadow-xs font-extrabold"
+                                  : "bg-white hover:bg-[#f0eee9] text-[#56423c] border border-[#e4e2dd]"
                               }`}
                             >
                               {st}
@@ -2164,10 +2782,10 @@ export default function App() {
                               setEditingOrder(ord);
                               setIsEditOrderOpen(true);
                             }}
-                            className="flex-1 py-1.5 bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-bold rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                            className="flex-1 py-1.5 bg-[#f0eee9] hover:bg-[#eae8e3] text-[#1b1c19] text-[11px] font-bold rounded-xl transition-colors flex items-center justify-center gap-1 cursor-pointer border border-[#e4e2dd]"
                             id={`kitchen-edit-btn-${ord.id}`}
                           >
-                            <Edit3 className="h-3 w-3 text-slate-300" />
+                            <Edit3 className="h-3 w-3 text-[#56423c]" />
                             Edit Details
                           </button>
                           <button
@@ -2175,7 +2793,7 @@ export default function App() {
                               setActiveBillOrder(ord);
                               setIsBillReceiptOpen(true);
                             }}
-                            className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                            className="py-1.5 px-3 bg-[#e05a47] hover:bg-[#c94a38] text-white text-[11px] font-bold rounded-xl transition-colors flex items-center justify-center gap-1 cursor-pointer shadow-xs active:scale-95"
                             id={`kitchen-bill-btn-${ord.id}`}
                           >
                             <Printer className="h-3 w-3" />
@@ -2192,7 +2810,7 @@ export default function App() {
         )}
 
         {/* Live Customer Active Orders & Billing Status Tracker (Persists until settled) */}
-        {!isKitchen && placedOrders.filter(o => !settlements[o.id]).length > 0 && (
+        {!isKitchen && !isManager && placedOrders.filter(o => !settlements[o.id]).length > 0 && (
           <div className="bg-gradient-to-r from-slate-900 to-slate-850 text-white p-4 sm:p-5 rounded-2xl border border-slate-800 mb-6 shadow-xl space-y-3.5" id="customer-live-orders-tracker">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
               <div className="flex items-center gap-2.5">
@@ -2214,10 +2832,12 @@ export default function App() {
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setShowOrderHistory(true)}
-                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-750 border border-slate-700 text-xs font-bold text-slate-300 hover:text-white rounded-lg transition-colors cursor-pointer"
+                  onClick={() => setIsCustomerHistoryOpen(true)}
+                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-750 border border-slate-700 text-xs font-bold text-slate-300 hover:text-white rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+                  id="view-all-customer-history-btn"
                 >
-                  View All ({placedOrders.length})
+                  <Receipt className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>View Tax Invoices ({myOrdersForCustomer.length})</span>
                 </button>
               </div>
             </div>
@@ -2300,6 +2920,35 @@ export default function App() {
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* Manager Mode Status Banner */}
+        {isManager && (
+          <div className="mb-6 p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <div className="p-1.5 bg-emerald-600 text-white rounded-lg">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-emerald-950 flex items-center gap-2">
+                  Manager Catalog View (Active & Available Dishes Only)
+                  <span className="text-[10px] bg-emerald-200 text-emerald-900 font-extrabold px-2 py-0.5 rounded-full">
+                    {filteredAndSortedItems.length} Available
+                  </span>
+                </p>
+                <p className="text-[11px] text-emerald-800">
+                  Manager mode displays available menu items for audit and review. Ordering is strictly disabled.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setIsManagerAnalyticsOpen(true)}
+              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              View Cash Flow & Analytics
+            </button>
           </div>
         )}
 
@@ -2415,7 +3064,7 @@ export default function App() {
               <motion.div 
                 layout
                 className={`grid grid-cols-1 sm:grid-cols-2 ${
-                  !isKitchen && totalTrayCount > 0 
+                  !isKitchen && !isManager && totalTrayCount > 0 
                     ? "lg:grid-cols-2 xl:grid-cols-3" 
                     : "lg:grid-cols-3 xl:grid-cols-4"
                 } gap-6 mb-12`}
@@ -2427,12 +3076,13 @@ export default function App() {
                       key={item.id}
                       item={item}
                       isKitchen={isKitchen}
+                      isManager={isManager}
                       onEdit={handleEditClick}
                       onDelete={handleDeleteItem}
                       onToggleAvailability={handleToggleAvailability}
-                      onAddToTray={handleAddToTray}
-                      onRemoveFromTray={handleRemoveFromTray}
-                      trayQuantity={tray[item.id] || 0}
+                      onAddToTray={isManager ? undefined : handleAddToTray}
+                      onRemoveFromTray={isManager ? undefined : handleRemoveFromTray}
+                      trayQuantity={isManager ? 0 : (tray[item.id] || 0)}
                     />
                   ))}
                 </AnimatePresence>
@@ -2441,7 +3091,7 @@ export default function App() {
           </div>
 
           {/* Customer View Sticky Tray Sidebar */}
-          {!isKitchen && totalTrayCount > 0 && (
+          {!isKitchen && !isManager && totalTrayCount > 0 && (
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 15 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -2462,24 +3112,26 @@ export default function App() {
               {/* Items List */}
               <div className="space-y-3.5 max-h-64 overflow-y-auto mb-4 pr-1">
                 {trayItemsDetails.map(({ item, qty }) => (
-                  <div key={item.id} className="flex items-center justify-between text-xs gap-2">
+                  <div key={item.id} className="flex items-center justify-between text-xs gap-2 p-2 bg-slate-50 rounded-xl border border-slate-100">
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-slate-800 truncate">{item.name}</p>
-                      <p className="text-slate-400 font-mono text-[10px]">₹{item.price.toFixed(2)} each</p>
+                      <p className="font-bold text-slate-800 truncate">{item.name}</p>
+                      <p className="text-slate-500 font-mono text-[10px]">₹{(item.price * qty).toFixed(2)}</p>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 bg-white px-2 py-1 rounded-lg border border-slate-200 shadow-2xs">
                       <button
                         onClick={() => handleRemoveFromTray(item)}
-                        className="h-5 w-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center transition-colors cursor-pointer text-xs"
+                        className="h-5 w-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition-colors cursor-pointer text-xs"
+                        title="Decrease quantity"
                       >
                         -
                       </button>
-                      <span className="font-bold font-mono text-slate-800 text-[11px] min-w-[12px] text-center">
-                        {qty}
+                      <span className="font-bold font-mono text-emerald-700 text-[11px] min-w-[20px] text-center">
+                        Qty: {qty}
                       </span>
                       <button
                         onClick={() => handleAddToTray(item)}
-                        className="h-5 w-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center transition-colors cursor-pointer text-xs"
+                        className="h-5 w-5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center transition-colors cursor-pointer text-xs"
+                        title="Increase quantity"
                       >
                         +
                       </button>
@@ -2601,6 +3253,8 @@ export default function App() {
         defaultCustomerName={customerProfile?.name || ""}
         defaultContactNumber={customerProfile?.phone || ""}
         activeExistingBill={activeExistingBill}
+        isSubmitting={isPlacingOrder}
+        isPrepaidOnly={isPrepaidOnly}
       />
 
       {/* 10. Customer Authentication & Account Modal */}
@@ -2610,6 +3264,10 @@ export default function App() {
         onLoginSuccess={(profile) => {
           setCustomerProfile(profile);
           showToast(`Welcome, ${profile.name}! Customer account signed in.`, "success");
+        }}
+        onOpenFullAuthPage={(mode) => {
+          setAuthPageMode(mode);
+          setIsAuthPageActive(true);
         }}
       />
 
@@ -2643,7 +3301,20 @@ export default function App() {
         isOpen={isBillReceiptOpen}
         onClose={() => setIsBillReceiptOpen(false)}
         order={activeBillOrder}
-        isSettled={activeBillOrder ? !!settlements[activeBillOrder.id] : false}
+        isSettled={
+          activeBillOrder
+            ? Boolean(
+                settlements[activeBillOrder.id] ||
+                (activeBillOrder.orderNo && settlements[activeBillOrder.orderNo]) ||
+                (activeBillOrder as any).settled === true ||
+                (activeBillOrder as any).payment_status === "PAID" ||
+                (activeBillOrder as any).paymentMethod === "UPI" ||
+                (activeBillOrder as any).paymentMethod === "scanner" ||
+                (activeBillOrder as any).details?.paymentMethod === "scanner" ||
+                ((activeBillOrder as any).specialNotes && (activeBillOrder as any).specialNotes.includes("UPI Paid"))
+              )
+            : false
+        }
         isCashier={isCashierPath || isCashierPosOpen}
         onUpdateBillStatus={handleUpdateBillStatus}
       />
@@ -2656,6 +3327,7 @@ export default function App() {
         menuItems={items}
         tables={tables}
         settlements={settlements}
+        cashierProfile={cashierProfile}
         onCreateManualOrder={handleCreateManualOrder}
         onSettleOrder={handleSettleOrder}
         onGenerateBill={(ord) => {
@@ -2733,13 +3405,13 @@ export default function App() {
                   {/* Orders section */}
                   <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                     <ShoppingBag className="h-3.5 w-3.5" />
-                    Recent Food Orders ({placedOrders.length})
+                    My Food Orders ({myOrdersForCustomer.length})
                   </h4>
 
-                  {placedOrders.length === 0 ? (
-                    <p className="text-xs text-slate-500 text-center py-4">No recent orders placed in this session.</p>
+                  {myOrdersForCustomer.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-4">No recent orders found for your account in this session.</p>
                   ) : (
-                    placedOrders.map((ord) => (
+                    myOrdersForCustomer.map((ord) => (
                       <div key={ord.id} className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-800">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -2861,11 +3533,12 @@ export default function App() {
       <CustomerOrderHistoryModal
         isOpen={isCustomerHistoryOpen}
         onClose={() => setIsCustomerHistoryOpen(false)}
-        orders={placedOrders}
+        orders={myOrdersForCustomer}
         settlements={settlements}
         customerName={customerProfile?.name}
         customerPhone={customerProfile?.phone || customerProfile?.contactNumber}
         customerProfile={customerProfile}
+        myOrderIds={myCustomerOrderIds}
         tableBookings={tableBookings}
         onViewReceipt={(ord) => {
           setActiveBillOrder(ord);
@@ -2943,6 +3616,9 @@ export default function App() {
         shiftDrawers={shiftDrawers}
         onSaveShiftDrawer={handleSaveShiftDrawer}
         onUpdateMenuItemStock={handleUpdateMenuItemStock}
+        isPrepaidOnly={isPrepaidOnly}
+        onTogglePrepaidMode={handleTogglePrepaidMode}
+        onClearAllOrders={handleClearAllOrders}
       />
     </div>
   );

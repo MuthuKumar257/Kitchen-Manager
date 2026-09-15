@@ -47,11 +47,19 @@ export type OrderStatus =
   | "SERVED" 
   | "COMPLETED" 
   | "CANCELLED"
-  // Legacy aliases for backward compatibility
+  // Legacy aliases and lowercase formats for backward compatibility
   | "Being Prepared" 
   | "Prepared" 
   | "Order Ready" 
-  | "Delivered";
+  | "Delivered"
+  | "in_kitchen"
+  | "preparing"
+  | "ready"
+  | "delivered"
+  | "settled"
+  | "paid"
+  | "draft"
+  | "created";
 
 export interface OrderStatusHistoryItem {
   id: string;
@@ -85,6 +93,7 @@ export interface OrderDetails {
   customer_id?: string;
   contactNumber?: string;
   specialNotes?: string;
+  kitchenNote?: string;
   pickupTime?: string;
   paymentMethod: "counter" | "scanner" | "cash" | "card" | "upi";
 }
@@ -110,6 +119,7 @@ export interface OrderRound {
 export interface PlacedOrder {
   id: string;
   order_number?: string;
+  orderNo?: string;
   timestamp: string;
   created_at?: string;
   updated_at?: string;
@@ -117,8 +127,14 @@ export interface PlacedOrder {
   customer_id?: string;
   customerName?: string;
   contactNumber?: string;
+  customerEmail?: string;
+  customerAddress?: string;
   table_id?: string;
   tableNumber?: string;
+  tableId?: string;
+  deliveryType?: "dine_in" | "delivery" | "take_away";
+  deliveryFee?: number;
+  settled?: boolean;
   items: {
     id?: string;
     menu_item_id?: string;
@@ -148,6 +164,8 @@ export interface PlacedOrder {
   status_history?: OrderStatusHistoryItem[];
   specialNotes?: string;
   discountAmount?: number;
+  is_prepaid?: boolean;
+  isPrepaid?: boolean;
   isGstEnabled?: boolean;
   gstRatePercent?: number;
   cgst?: number;
@@ -275,4 +293,22 @@ export interface CashFlowMetrics {
   cardCollected: number;
   averageOrderValue: number;
 }
+
+export interface RestaurantSettings {
+  prepaid_only: boolean;
+  restaurant_name?: string;
+  gst_rate?: number;
+}
+
+export interface CashierProfile {
+  name: string;
+  stationId: string;
+  role: string;
+  employeeId: string;
+  shift: string;
+  phone: string;
+  email?: string;
+  assignedTables?: string;
+}
+
 
